@@ -32,9 +32,8 @@ jobs:
       - name: Capacitor Android Hazirla
         run: |
           npm install @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 --legacy-peer-deps
-          if [ ! -f capacitor.config.json ] && [ ! -f capacitor.config.ts ]; then
-            npx cap init "2026 DBFL Incident" "com.osmantemir.dbfl2026" --web-dir dist
-          fi
+          rm -f capacitor.config.ts capacitor.config.js
+          echo '{"appId":"com.osmantemir.dbfl2026","appName":"2026 DBFL Incident","webDir":"dist"}' > capacitor.config.json
           rm -rf android
           npx cap add android
 
