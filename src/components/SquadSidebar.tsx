@@ -1,11 +1,16 @@
 import React from 'react';
-import type { SquadMemberId, SquadMemberState } from '../types/game';
+import type {
+  FlatlineDeathEvent,
+  SquadMemberId,
+  SquadMemberState,
+} from '../types/game';
 import { AssetVisual } from './AssetVisual';
 
 interface SquadSidebarProps {
   squad: Record<SquadMemberId, SquadMemberState>;
   stressHigh?: boolean;
   afsinProximity?: boolean;
+  flatlineEvent?: FlatlineDeathEvent | null;
 }
 
 const SQUAD_ORDER: SquadMemberId[] = ['osman', 'kerem', 'ebubekir', 'sefa'];
@@ -14,6 +19,7 @@ export const SquadSidebar: React.FC<SquadSidebarProps> = ({
   squad,
   stressHigh = false,
   afsinProximity = false,
+  flatlineEvent = null,
 }) => {
   return (
     <aside
@@ -30,9 +36,16 @@ export const SquadSidebar: React.FC<SquadSidebarProps> = ({
       <div className="flex-1 min-h-0 flex flex-col gap-1.5">
         {SQUAD_ORDER.map((id) => {
           const member = squad[id];
-          const isLost = !member.alive;
+          const isDyingLive = flatlineEvent?.memberId === id;
+          const displayedBpm = isDyingLive
+            ? flatlineEvent!.currentBpm
+            : member.alive
+              ? member.bpm
+              : 0;
+          const isLost = !member.alive || (isDyingLive && displayedBpm === 0);
           const isGlitchedMimic = Boolean(member.isMimicRevealed);
-          const isMemberPanic = !isLost && (member.bpm >= 135 || stressHigh);
+          const isMemberPanic =
+            isDyingLive || (!isLost && (displayedBpm >= 135 || stressHigh));
 
           return (
             <div
@@ -41,15 +54,17 @@ export const SquadSidebar: React.FC<SquadSidebarProps> = ({
               className={`flex-1 min-h-0 flex items-center gap-2 border px-1.5 py-1 transition-colors overflow-hidden ${
                 isLost || isGlitchedMimic
                   ? 'bg-red-950/85 border-red-700/90'
-                  : isMemberPanic
-                    ? 'bg-red-950/35 border-red-800/70'
-                    : 'bg-zinc-900/75 border-zinc-800/90'
+                  : isDyingLive
+                    ? 'bg-red-950/75 border-red-500 animate-screen-shake'
+                    : isMemberPanic
+                      ? 'bg-red-950/35 border-red-800/70'
+                      : 'bg-zinc-900/75 border-zinc-800/90'
               }`}
             >
               {/* Mini portrait */}
               <div
                 className={`relative w-8 h-8 sm:w-9 sm:h-9 shrink-0 border overflow-hidden bg-black ${
-                  isLost || isGlitchedMimic
+                  isLost || isGlitchedMimic || isDyingLive
                     ? 'border-red-500/80'
                     : 'border-zinc-700'
                 }`}
@@ -61,7 +76,7 @@ export const SquadSidebar: React.FC<SquadSidebarProps> = ({
                   initials={member.name.slice(0, 2).toUpperCase()}
                   className={`w-full h-full object-cover ${
                     isLost ? 'grayscale contrast-150 opacity-60' : ''
-                  } ${isGlitchedMimic ? 'animate-screen-shake' : ''}`}
+                  } ${isGlitchedMimic || isDyingLive ? 'animate-screen-shake' : ''}`}
                 />
               </div>
 
@@ -70,21 +85,24 @@ export const SquadSidebar: React.FC<SquadSidebarProps> = ({
                 <div className="flex items-center justify-between gap-1 leading-none">
                   <span
                     className={`font-display text-xs sm:text-sm font-bold tracking-wide truncate ${
-                      isLost || isGlitchedMimic ? 'text-red-200' : 'text-zinc-100'
+                      isLost || isGlitchedMimic || isDyingLive
+                        ? 'text-red-200'
+                        : 'text-zinc-100'
                     }`}
                   >
                     {member.name}
                   </span>
                   <span
+                    data-testid={`squad-bpm-${member.id}`}
                     className={`font-mono-tech text-[9px] sm:text-[10px] shrink-0 ${
-                      isLost
-                        ? 'text-red-400'
+                      isLost || isDyingLive
+                        ? 'text-red-400 font-bold'
                         : isMemberPanic
                           ? 'text-red-400 font-bold'
                           : 'text-emerald-400'
                     }`}
                   >
-                    {isLost ? '0' : `${member.bpm}`}
+                    {displayedBpm} BPM
                   </span>
                 </div>
 
@@ -98,7 +116,7 @@ export const SquadSidebar: React.FC<SquadSidebarProps> = ({
                         x2="120"
                         y2="7"
                         stroke="#ef4444"
-                        strokeWidth="1.5"
+                        strokeWidth="1.6"
                       />
                     </svg>
                   ) : (
@@ -130,6 +148,10 @@ export const SquadSidebar: React.FC<SquadSidebarProps> = ({
                   {isLost ? (
                     <span className="text-red-300 font-bold tracking-wider">
                       [SİNYAL KESİLDİ]
+                    </span>
+                  ) : isDyingLive ? (
+                    <span className="text-red-300 font-bold tracking-wider">
+                      [NABIZ DÜŞÜYOR!]
                     </span>
                   ) : isGlitchedMimic ? (
                     <span className="text-red-300 font-bold tracking-wider">

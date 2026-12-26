@@ -42,12 +42,24 @@ export const CampusMap: React.FC<CampusMapProps> = ({ state, onSelectPin }) => {
           </p>
         </div>
 
+        {/* Active Rescue Alert Banner on Map */}
+        {state.activeRescue && (
+          <div
+            data-testid="map-rescue-banner"
+            className="absolute top-2.5 left-3 z-20 px-2.5 py-1 bg-red-950/92 border border-red-500 font-mono-tech text-[10px] sm:text-xs text-red-100 animate-pulse"
+          >
+            ACİL KURTARMA: {state.squad[state.activeRescue.targetMemberId].name.toUpperCase()} ({state.activeRescue.targetLabel}) ·{' '}
+            <strong>{state.activeRescue.secondsLeft}s</strong>
+          </div>
+        )}
+
         {/* Interactive Glowing Campus Pins locked to exact percentages */}
         {MAP_PINS.map((pin) => {
           const membersHere = squadMembers.filter(
             (m) => m.alive && m.locationPin === pin.id
           );
           const isCurrentPin = state.squad.osman.locationPin === pin.id;
+          const isRescueTarget = state.activeRescue?.targetPin === pin.id;
 
           return (
             <div
@@ -69,13 +81,19 @@ export const CampusMap: React.FC<CampusMapProps> = ({ state, onSelectPin }) => {
                 aria-label={pin.label}
                 className="group relative flex flex-col items-center cursor-pointer focus-visible:outline-none"
               >
+                {isRescueTarget && (
+                  <span className="absolute -inset-2 rounded-full border-2 border-red-500 animate-ping pointer-events-none" />
+                )}
+
                 <span
                   className={`relative flex items-center justify-center w-8 h-8 sm:w-10 sm:h-10 rounded-full border-2 transition-transform group-hover:scale-110 ${
-                    pin.isLockedBuilding
-                      ? 'bg-red-950/90 border-red-500/85 text-red-300 shadow-[0_0_16px_rgba(239,68,68,0.5)]'
-                      : isCurrentPin
-                        ? 'bg-amber-500/25 border-amber-400 text-amber-200 shadow-[0_0_18px_rgba(245,158,11,0.65)]'
-                        : 'bg-zinc-950/90 border-zinc-200/85 text-zinc-100 shadow-[0_0_14px_rgba(255,255,255,0.28)]'
+                    isRescueTarget
+                      ? 'bg-red-700/90 border-red-300 text-white shadow-[0_0_24px_rgba(239,68,68,0.95)] animate-pulse'
+                      : pin.isLockedBuilding
+                        ? 'bg-red-950/90 border-red-500/85 text-red-300 shadow-[0_0_16px_rgba(239,68,68,0.5)]'
+                        : isCurrentPin
+                          ? 'bg-amber-500/25 border-amber-400 text-amber-200 shadow-[0_0_18px_rgba(245,158,11,0.65)]'
+                          : 'bg-zinc-950/90 border-zinc-200/85 text-zinc-100 shadow-[0_0_14px_rgba(255,255,255,0.28)]'
                   }`}
                 >
                   {pin.isLockedBuilding ? (
@@ -87,8 +105,16 @@ export const CampusMap: React.FC<CampusMapProps> = ({ state, onSelectPin }) => {
                   )}
                 </span>
 
-                <span className="mt-0.5 px-1.5 py-0.5 bg-zinc-950/92 border border-zinc-700/90 text-[9px] sm:text-[11px] font-mono-tech font-semibold text-zinc-100 whitespace-nowrap shadow-[0_4px_12px_rgba(0,0,0,0.85)]">
-                  {pin.label}
+                <span
+                  className={`mt-0.5 px-1.5 py-0.5 border text-[9px] sm:text-[11px] font-mono-tech font-semibold whitespace-nowrap shadow-[0_4px_12px_rgba(0,0,0,0.85)] ${
+                    isRescueTarget
+                      ? 'bg-red-950/95 border-red-400 text-red-100'
+                      : 'bg-zinc-950/92 border-zinc-700/90 text-zinc-100'
+                  }`}
+                >
+                  {isRescueTarget
+                    ? `KURTAR (${state.activeRescue!.secondsLeft}s) · ${pin.label}`
+                    : pin.label}
                 </span>
 
                 {membersHere.length > 0 && (

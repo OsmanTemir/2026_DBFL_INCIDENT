@@ -1,21 +1,28 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  adjustTrust,
   clampBpm,
+  computeEmfLevel,
   createInitialSaveState,
   evaluatePasswordAnswer,
+  filterDialogueByRoom,
   formatGameClock,
   generateDynamicMatchCodes,
+  getBossDefenseDuration,
   getFinalSwitchStatus,
   getPendingCrisisMilestone,
   getTimingSweetSpot,
   isHotspotIlluminated,
   isTimingBarInSweetSpot,
   pickNextAfsinBuilding,
+  resolveCompanionRescue,
   resolveEnding,
+  resolveSuspiciousDoorScout,
   selectThreeHiddenPasswords,
+  willHelpInBoss,
 } from './engine';
-import { MAP_PINS, PASSWORD_POOL, SCENES } from '../data/storyData';
+import { buildIntroLines, MAP_PINS, PASSWORD_POOL, SCENES } from '../data/storyData';
 import {
   clearSave,
   hasSave,
@@ -26,7 +33,7 @@ import {
   writeSave,
   type KeyValueStorage,
 } from '../utils/storage';
-import type { BlackBoxId, SceneId } from '../types/game';
+import type { BlackBoxId, DialogueLine, SceneId } from '../types/game';
 
 function makeMockStorage(): KeyValueStorage {
   const store = new Map<string, string>();
@@ -94,7 +101,7 @@ test('evaluatePasswordAnswer honors hidden difficulty probabilities and panic st
   assert.equal(realHardPanic.emotion, 'panic');
 });
 
-test('v1.5 map pins match exact locked 16:9 building coordinates', () => {
+test('map pins match exact locked 16:9 building coordinates', () => {
   const byId = Object.fromEntries(MAP_PINS.map((p) => [p.id, { x: p.x, y: p.y }]));
   assert.deepEqual(byId.pansiyon, { x: 17, y: 48 });
   assert.deepEqual(byId.spor_salonu, { x: 37, y: 37 });
@@ -103,7 +110,7 @@ test('v1.5 map pins match exact locked 16:9 building coordinates', () => {
   assert.deepEqual(byId.halisaha, { x: 49, y: 82 });
 });
 
-test('v1.5 Pansiyon navigation chain and minimum 5 hotspots across all 10 scenes', () => {
+test('Pansiyon navigation chain and minimum 5 hotspots across all 10 scenes', () => {
   const sceneIds = Object.keys(SCENES) as SceneId[];
   assert.equal(sceneIds.length, 10);
 
@@ -141,7 +148,7 @@ test('v1.5 Pansiyon navigation chain and minimum 5 hotspots across all 10 scenes
   assert.equal(batteries.length, 3);
 });
 
-test('v1.5 clock starts at 00:00, Halı Saha requires 5 boxes + 2 fuses, and 3 timed crises fire at 1, 3, 4', () => {
+test('clock starts at 00:00, Halı Saha requires 5 boxes + 2 fuses, and 3 timed crises fire at 1, 3, 4', () => {
   const codes = generateDynamicMatchCodes(() => 0.5);
   const initial = createInitialSaveState(codes, [1, 5, 9], 5);
 
@@ -171,7 +178,7 @@ test('v1.5 clock starts at 00:00, Halı Saha requires 5 boxes + 2 fuses, and 3 t
   assert.equal(getPendingCrisisMilestone(5, [1, 3, 4]), null);
 });
 
-test('v1.5 roaming Afsin changes building, BPM clamps, and 3-phase boss accelerates', () => {
+test('roaming Afsin changes building, BPM clamps, and 3-phase timing accelerates', () => {
   const next = pickNextAfsinBuilding('bahce', () => 0.3);
   assert.notEqual(next, 'bahce');
 
@@ -201,7 +208,7 @@ test('resolveEnding routes all 5 main endings deterministically (Pacifist requir
   assert.equal(resolveEnding({ caughtOrDrained: true, state: base }), 'signal_lost');
   assert.equal(resolveEnding({ state: { ...base, cloneInfiltrated: true } }), 'betrayal');
 
-  // 4 boxes is NOT pacifist anymore in v1.5
+  // 4 boxes is NOT pacifist
   assert.equal(
     resolveEnding({
       state: { ...base, blackBoxes: ['box_01', 'box_02', 'box_03', 'box_04'] },
@@ -244,3 +251,116 @@ test('storage auto-save and permanent meta memory survive save clear', () => {
   assert.equal(persistentMeta.completedRuns, 1);
   assert.deepEqual(persistentMeta.unlockedEndings, ['pacifist']);
 });
+
+test('Kerem EMF level activates ONLY when Kerem is alive and in the same room as Osman', () => {
+  const codes = generateDynamicMatchCodes(() => 0.4);
+  const base = createInitialSaveState(codes, [1, 5, 9], 5);
+
+  // Same room & same building as Afsin -> level 5
+  const sameBuilding = {
+    ...base,
+    currentView: 'scene' as const,
+    currentScene: 'konferans_sahne' as SceneId,
+    afsinLocation: 'konferans_sahne' as const,
+    squad: {
+      ...base.squad,
+      osman: { ...base.squad.osman, locationPin: 'konferans_sahne' as const, locationScene: 'konferans_sahne' as SceneId },
+      kerem: { ...base.squad.kerem, locationPin: 'konferans_sahne' as const, locationScene: 'konferans_sahne' as SceneId },
+    },
+  };
+  assert.equal(computeEmfLevel(sameBuilding), 5);
+
+  // Kerem in a different room -> EMF off (null)
+  const keremAway = {
+    ...sameBuilding,
+    squad: {
+      ...sameBuilding.squad,
+      kerem: { ...sameBuilding.squad.kerem, locationPin: 'pansiyon' as const, locationScene: 'koridor' as SceneId },
+    },
+  };
+  assert.equal(computeEmfLevel(keremAway), null);
+
+  // Kerem dead -> EMF off (null)
+  const keremDead = {
+    ...sameBuilding,
+    squad: {
+      ...sameBuilding.squad,
+      kerem: { ...sameBuilding.squad.kerem, alive: false },
+    },
+  };
+  assert.equal(computeEmfLevel(keremDead), null);
+});
+
+test('filterDialogueByRoom omits remote/dead in-person speakers while keeping same-room and radio lines', () => {
+  const codes = generateDynamicMatchCodes(() => 0.4);
+  const base = createInitialSaveState(codes, [1, 5, 9], 5);
+  const state = {
+    ...base,
+    currentView: 'scene' as const,
+    currentScene: 'yemekhane' as SceneId,
+    squad: {
+      ...base.squad,
+      osman: { ...base.squad.osman, locationPin: 'pansiyon' as const, locationScene: 'yemekhane' as SceneId },
+      sefa: { ...base.squad.sefa, locationPin: 'pansiyon' as const, locationScene: 'yemekhane' as SceneId },
+      kerem: { ...base.squad.kerem, locationPin: 'bahce' as const, locationScene: 'sinif_9c' as SceneId },
+      ebubekir: { ...base.squad.ebubekir, alive: false },
+    },
+  };
+
+  const lines: DialogueLine[] = [
+    { speaker: 'sefa', speakerName: 'SEFA', text: 'Yanındayım.', emotion: 'normal' },
+    { speaker: 'kerem', speakerName: 'KEREM', text: 'Bu satır görünmemeli.', emotion: 'normal' },
+    {
+      speaker: 'kerem',
+      speakerName: 'KEREM (TELSİZ)',
+      text: 'Telsizden ulaşıyorum.',
+      emotion: 'tremble',
+      isRadioTransmission: true,
+    },
+    { speaker: 'ebubekir', speakerName: 'EBUBEKİR', text: 'Ölü konuşamaz.', emotion: 'normal' },
+  ];
+
+  const filtered = filterDialogueByRoom(lines, state);
+  assert.equal(filtered.length, 2);
+  assert.equal(filtered[0].speaker, 'sefa');
+  assert.equal(filtered[1].isRadioTransmission, true);
+});
+
+test('hidden trust, suspicious door scout, companion rescue, and boss duration behave as designed', () => {
+  const codes = generateDynamicMatchCodes(() => 0.5);
+  const base = createInitialSaveState(codes, [1, 5, 9], 5);
+
+  assert.equal(adjustTrust(100, -65), 35);
+  assert.equal(willHelpInBoss({ ...base.squad.kerem, trust: 45 }), true);
+  assert.equal(willHelpInBoss({ ...base.squad.kerem, trust: 44 }), false);
+  assert.equal(willHelpInBoss({ ...base.squad.kerem, alive: false, trust: 100 }), false);
+
+  const ebuScout = resolveSuspiciousDoorScout('ebubekir', true, 0, () => 0.4);
+  assert.equal(ebuScout.safe, true);
+  assert.equal(ebuScout.fatal, false);
+
+  const sefaScoutDanger = resolveSuspiciousDoorScout('sefa', true, 1, () => 0.75);
+  assert.equal(sefaScoutDanger.fatal, true);
+  assert.ok(sefaScoutDanger.trustDelta <= -28);
+
+  const ebuMimic = resolveCompanionRescue('ebubekir', true, () => 0.5);
+  assert.equal(ebuMimic.mimicExposed, true);
+  assert.equal(ebuMimic.senderDied, false);
+
+  assert.equal(getBossDefenseDuration(true), 8);
+  assert.equal(getBossDefenseDuration(false), 10);
+});
+
+test('extended prologue spans 23:45 to 00:00 with 80.4 MHz outage and exact school name', () => {
+  const codes = generateDynamicMatchCodes(() => 0.5);
+  const lines = buildIntroLines(codes);
+  assert.ok(lines.length >= 9);
+  assert.equal(lines[0].timestamp, '23:45');
+  assert.ok(lines.some((l) => l.timestamp === '23:52' && l.introStage === 'outage'));
+  assert.ok(lines.some((l) => l.introStage === 'broadcast' && l.text.includes('80.4 MHz')));
+  assert.equal(lines[lines.length - 1].timestamp, '00:00');
+  const fullText = lines.map((l) => l.text).join(' ');
+  assert.ok(fullText.includes('Devlet Bahçeli Fen Lisesi'));
+  assert.ok(!fullText.includes('Düziçi'));
+});
+

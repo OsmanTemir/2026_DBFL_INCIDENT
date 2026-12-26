@@ -189,6 +189,42 @@
   }
 }
 
+@keyframes vhsEdgeDrift {
+  0%,
+  100% {
+    transform: translateX(0px) skewY(0deg);
+    opacity: 0.45;
+  }
+  25% {
+    transform: translateX(2.5px) skewY(1deg);
+    opacity: 0.78;
+  }
+  50% {
+    transform: translateX(-2px) skewY(-1deg);
+    opacity: 0.35;
+  }
+  75% {
+    transform: translateX(1.5px) skewY(0.5deg);
+    opacity: 0.7;
+  }
+}
+
+@keyframes bossTremor {
+  0%,
+  100% {
+    transform: translate(0, 0) scale(1);
+  }
+  25% {
+    transform: translate(-2px, 1.5px) scale(1.012);
+  }
+  50% {
+    transform: translate(2.5px, -1.5px) scale(0.995);
+  }
+  75% {
+    transform: translate(-1.5px, -2px) scale(1.008);
+  }
+}
+
 .char-tremble {
   display: inline-block;
   animation: charTremble 0.24s steps(2, end) infinite;
@@ -225,6 +261,14 @@
   animation: ecgScroll 0.85s linear infinite;
 }
 
+.animate-vhs-edge-drift {
+  animation: vhsEdgeDrift 1.6s steps(3, end) infinite;
+}
+
+.animate-boss-tremor {
+  animation: bossTremor 1.9s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .char-tremble,
   .char-panic,
@@ -233,7 +277,9 @@
   .animate-screen-shake,
   .animate-projector-flicker,
   .animate-ecg,
-  .animate-ecg-fast {
+  .animate-ecg-fast,
+  .animate-vhs-edge-drift,
+  .animate-boss-tremor {
     animation: none !important;
   }
 }

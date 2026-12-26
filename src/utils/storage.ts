@@ -102,12 +102,40 @@ export function loadSave(storage?: KeyValueStorage): SaveState | null {
     if (!parsed || typeof parsed !== 'object' || !parsed.codes || !parsed.squad) {
       return null;
     }
+
+    const pinToScene = (pin: string, fallback: SaveState['currentScene']): SaveState['currentScene'] => {
+      if (pin === 'pansiyon') return 'pansiyon';
+      if (pin === 'konferans_sahne') return 'konferans_sahne';
+      if (pin === 'halisaha') return 'halisaha';
+      if (pin === 'bahce') return 'bahce';
+      return fallback;
+    };
+
+    const hydratedSquad = { ...parsed.squad };
+    (['osman', 'kerem', 'ebubekir', 'sefa'] as const).forEach((id) => {
+      const m = hydratedSquad[id];
+      if (m) {
+        hydratedSquad[id] = {
+          ...m,
+          trust: typeof m.trust === 'number' ? m.trust : 100,
+          locationScene:
+            m.locationScene ??
+            (id === 'osman'
+              ? parsed.currentScene ?? 'bahce'
+              : pinToScene(m.locationPin, parsed.currentScene ?? 'bahce')),
+          scoutDangerCount: typeof m.scoutDangerCount === 'number' ? m.scoutDangerCount : 0,
+        };
+      }
+    });
+
     return {
       ...parsed,
+      squad: hydratedSquad,
       triggeredCrisisMilestones: Array.isArray(parsed.triggeredCrisisMilestones)
         ? parsed.triggeredCrisisMilestones
         : [],
       afsinLocation: parsed.afsinLocation ?? 'konferans_sahne',
+      activeRescue: parsed.activeRescue ?? null,
     };
   } catch {
     return null;

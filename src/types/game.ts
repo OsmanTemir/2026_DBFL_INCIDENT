@@ -81,10 +81,13 @@ export interface SquadMemberState {
   portrait: string;
   alive: boolean;
   bpm: number;
+  trust: number; // Hidden moral/trust score (0..100, starts at 100)
   locationLabel: string;
   locationPin: MapPinId;
+  locationScene: SceneId;
   signalLostAt?: string;
   isMimicRevealed?: boolean;
+  scoutDangerCount?: number;
 }
 
 export interface DialogueLine {
@@ -94,6 +97,9 @@ export interface DialogueLine {
   text: string;
   emotion: EmotionMode;
   isMimicVoice?: boolean;
+  timestamp?: string;
+  introStage?: 'pre_outage' | 'outage' | 'broadcast' | 'oath';
+  isRadioTransmission?: boolean;
 }
 
 export interface DialogueChoice {
@@ -119,6 +125,8 @@ export interface Hotspot {
   y: number; // percentage 0..100 inside 16:9 frame
   radius: number; // percentage hit radius
   targetScene?: SceneId;
+  suspiciousDoor?: boolean;
+  suspiciousHint?: string;
   requiresItem?: ItemId;
   lockedMessage?: string;
   givesItem?: ItemId;
@@ -164,18 +172,49 @@ export interface RadioCrisisState {
   callerId: SquadMemberId;
   isMimic: boolean;
   claimedLocation: string;
+  claimedPin: MapPinId;
+  claimedScene: SceneId;
   actualGpsLocation: string;
+  actualGpsPin: MapPinId;
+  actualGpsScene: SceneId;
   gpsChecked: boolean;
   passwordAsked: boolean;
   passwordReplyText: string | null;
   passwordReplyEmotion: EmotionMode;
   openingMessage: string;
   openingEmotion: EmotionMode;
-  durationSec: number; // 12 seconds countdown
+  durationSec: number; // 12 seconds decision countdown
+}
+
+export interface ActiveRescueMission {
+  crisisIndex: number;
+  targetMemberId: SquadMemberId;
+  targetPin: MapPinId;
+  targetScene: SceneId;
+  targetLabel: string;
+  isMimic: boolean;
+  secondsLeft: number;
+  totalSeconds: number;
+}
+
+export interface SuspiciousDoorPrompt {
+  hotspotId: string;
+  doorLabel: string;
+  targetScene: SceneId;
+  soundHint: string;
+}
+
+export interface FlatlineDeathEvent {
+  memberId: SquadMemberId;
+  memberName: string;
+  portrait: string;
+  lastWords: string;
+  currentBpm: number;
+  reason: string;
 }
 
 export interface AfsinEncounterState {
-  type: 'darkness' | 'timing';
+  type: 'darkness' | 'timing' | 'boss';
   context: 'corridor' | 'konferans' | 'halisaha' | 'roaming' | 'ambush';
   totalPhases: number; // 3 for Halı Saha boss finale, 1 otherwise
   startedAt: number;
@@ -205,6 +244,7 @@ export interface SaveState {
   triggeredCrisisMilestones: number[]; // tracks 1, 3, 4 Black Box crisis triggers
   afsinLocation: MapPinId;
   encountersSurvived: number;
+  activeRescue: ActiveRescueMission | null;
 }
 
 export interface MetaState {

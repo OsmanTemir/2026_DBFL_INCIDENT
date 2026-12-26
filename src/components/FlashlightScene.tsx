@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Radio, RotateCw } from 'lucide-react';
+import { ArrowLeft, Radio, RotateCw, Zap } from 'lucide-react';
 import type { Hotspot, MetaState, SaveState, SceneDefinition } from '../types/game';
 import { isHotspotIlluminated } from '../game/engine';
 import { AssetVisual } from './AssetVisual';
@@ -14,8 +14,17 @@ interface FlashlightSceneProps {
   disabled?: boolean;
   onHotspotClick: (hotspot: Hotspot) => void;
   onNavigateScene: (sceneId: SceneDefinition['id']) => void;
+  onOpenRescuePuzzle?: () => void;
   onLightMove?: (pos: { x: number; y: number }) => void;
 }
+
+const GLIMPSE_ZONES: Partial<Record<SceneDefinition['id'], { x: number; y: number }>> = {
+  koridor: { x: 50, y: 36 },
+  yurt_odasi: { x: 48, y: 46 },
+  konferans_sahne: { x: 50, y: 42 },
+  konferans_koltuklar: { x: 50, y: 34 },
+  yemekhane: { x: 58, y: 28 },
+};
 
 export const FlashlightScene: React.FC<FlashlightSceneProps> = ({
   scene,
@@ -26,10 +35,13 @@ export const FlashlightScene: React.FC<FlashlightSceneProps> = ({
   disabled = false,
   onHotspotClick,
   onNavigateScene,
+  onOpenRescuePuzzle,
   onLightMove,
 }) => {
   const frameRef = useRef<HTMLDivElement | null>(null);
   const [lightPos, setLightPos] = useState<{ x: number; y: number }>({ x: 50, y: 50 });
+  const [afsinGlimpse, setAfsinGlimpse] = useState<{ x: number; y: number } | null>(null);
+  const lastGlimpseRef = useRef<number>(0);
 
   // Virtual joystick vector ref (-1..1)
   const joyVecRef = useRef<{ vx: number; vy: number }>({ vx: 0, vy: 0 });
@@ -39,18 +51,44 @@ export const FlashlightScene: React.FC<FlashlightSceneProps> = ({
 
   const keysRef = useRef<Set<string>>(new Set());
 
+  const maybeTriggerGlimpse = useCallback(
+    (nx: number, ny: number) => {
+      if (!state.flashlightOn || disabled) return;
+      const zone = GLIMPSE_ZONES[scene.id];
+      if (!zone) return;
+      const now = Date.now();
+      if (now - lastGlimpseRef.current < 9000) return;
+
+      const dist = Math.hypot(nx - zone.x, ny - zone.y);
+      if (dist <= 16) {
+        const chance = afsinInBuilding ? 0.52 : 0.22;
+        if (Math.random() < chance) {
+          lastGlimpseRef.current = now;
+          setAfsinGlimpse(zone);
+          audioEngine.playBreathStatic();
+          window.setTimeout(() => {
+            setAfsinGlimpse(null);
+          }, 400); // Strictly 0.4s flash sighting
+        }
+      }
+    },
+    [scene.id, state.flashlightOn, disabled, afsinInBuilding]
+  );
+
   const updateLight = useCallback(
     (nx: number, ny: number) => {
       const clampedX = Math.max(3, Math.min(97, nx));
       const clampedY = Math.max(5, Math.min(95, ny));
       setLightPos({ x: clampedX, y: clampedY });
+      maybeTriggerGlimpse(clampedX, clampedY);
       onLightMove?.({ x: clampedX, y: clampedY });
     },
-    [onLightMove]
+    [onLightMove, maybeTriggerGlimpse]
   );
 
   useEffect(() => {
     setLightPos({ x: 50, y: 50 });
+    setAfsinGlimpse(null);
   }, [scene.id]);
 
   // Continuous loop for joystick & keyboard beam movement
@@ -101,6 +139,7 @@ export const FlashlightScene: React.FC<FlashlightSceneProps> = ({
             x: Math.max(3, Math.min(97, prev.x + vx * speed * dt)),
             y: Math.max(5, Math.min(95, prev.y + vy * speed * dt)),
           };
+          maybeTriggerGlimpse(next.x, next.y);
           onLightMove?.(next);
           return next;
         });
@@ -117,7 +156,7 @@ export const FlashlightScene: React.FC<FlashlightSceneProps> = ({
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
     };
-  }, [onLightMove]);
+  }, [onLightMove, maybeTriggerGlimpse]);
 
   const handleScenePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (disabled || state.controlMode !== 'touch') return;
@@ -178,6 +217,10 @@ export const FlashlightScene: React.FC<FlashlightSceneProps> = ({
 
   const isHighPanic = state.squad.osman.bpm >= 135;
 
+  const isRescueInThisBuilding = Boolean(
+    state.activeRescue && state.activeRescue.targetPin === scene.mapPin
+  );
+
   const activeHotspots = scene.hotspots.filter((h) => {
     if (h.hideIfFlag && state.flags[h.hideIfFlag]) return false;
     if (h.requiresFlag && !state.flags[h.requiresFlag]) return false;
@@ -218,8 +261,24 @@ export const FlashlightScene: React.FC<FlashlightSceneProps> = ({
           label={scene.title}
           className={`w-full h-full object-fill transition-opacity duration-300 ${
             isPitchBlackArena ? 'brightness-[0.22]' : 'brightness-90'
-          } ${isFloodlitHalisa || isHighPanic ? 'animate-projector-flicker' : ''}`}
+          } ${isFloodlitHalisa || isHighPanic || afsinGlimpse ? 'animate-projector-flicker' : ''}`}
         />
+
+        {/* 0.4s Fleeting Afşin Silhouette Flash (/afsin_uzak.png) */}
+        {afsinGlimpse && (
+          <div
+            data-testid="afsin-glimpse"
+            style={{ left: `${afsinGlimpse.x}%`, top: `${afsinGlimpse.y}%` }}
+            className="absolute -translate-x-1/2 -translate-y-1/2 h-[44%] z-10 pointer-events-none opacity-85 animate-screen-shake"
+          >
+            <AssetVisual
+              src="/afsin_uzak.png"
+              alt="Karanlık Siluet"
+              variant="afsin_uzak"
+              className="h-full w-auto drop-shadow-[0_0_24px_rgba(220,38,38,0.45)]"
+            />
+          </div>
+        )}
 
         {/* Secret VHS frequency flash on Konferans Sahnesi projection screen (50%, 43%) */}
         {scene.id === 'konferans_sahne' &&
@@ -237,10 +296,18 @@ export const FlashlightScene: React.FC<FlashlightSceneProps> = ({
         {/* Darkness Mask Overlay (circular flashlight cutout) */}
         <div
           className={`absolute inset-0 pointer-events-none transition-[opacity] duration-150 ${
-            isHighPanic && state.flashlightOn ? 'animate-projector-flicker' : ''
+            (isHighPanic || afsinGlimpse) && state.flashlightOn ? 'animate-projector-flicker' : ''
           }`}
           style={darknessMaskStyle}
         />
+
+        {/* Afşin Same-Building VHS Edge Drift Paranoia Overlay */}
+        {afsinInBuilding && (
+          <>
+            <div className="absolute inset-y-0 left-0 w-4 bg-gradient-to-r from-red-900/35 to-transparent pointer-events-none z-15 animate-vhs-edge-drift" />
+            <div className="absolute inset-y-0 right-0 w-4 bg-gradient-to-l from-red-900/35 to-transparent pointer-events-none z-15 animate-vhs-edge-drift" />
+          </>
+        )}
 
         {/* High BPM (>135) Crimson Panic Vignette */}
         {isHighPanic && (
@@ -267,8 +334,28 @@ export const FlashlightScene: React.FC<FlashlightSceneProps> = ({
         {afsinInBuilding && (
           <div className="absolute top-2.5 left-3 z-20 flex items-center gap-1.5 px-2 py-0.5 bg-red-950/85 border border-red-600/80 font-mono-tech text-[10px] text-red-200 pointer-events-none">
             <Radio className="w-3 h-3 text-red-400" />
-            <span>TELSİZ CIZIRTISI YOĞUN · YAKINDA BİR ŞEY VAR</span>
+            <span>TELSİZ CIZIRTISI · YAKINDA BİR ŞEY NEFES ALIYOR</span>
           </div>
+        )}
+
+        {/* Active Rescue Door Wire Panel CTA when player reaches the rescue building */}
+        {isRescueInThisBuilding && state.activeRescue && onOpenRescuePuzzle && !disabled && (
+          <button
+            type="button"
+            data-testid="open-rescue-wire-puzzle"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              audioEngine.playClick();
+              onOpenRescuePuzzle();
+            }}
+            className="absolute top-10 left-1/2 -translate-x-1/2 z-35 flex items-center gap-2 px-3.5 py-2 bg-red-800/95 hover:bg-red-700 border-2 border-amber-300 text-zinc-50 font-display text-sm sm:text-base font-bold tracking-wider shadow-[0_0_24px_rgba(239,68,68,0.85)] animate-pulse cursor-pointer whitespace-nowrap"
+          >
+            <Zap className="w-4 h-4 text-amber-300 shrink-0" />
+            <span>
+              KİLİTLİ KAPI PANOSU: {state.squad[state.activeRescue.targetMemberId].name.toUpperCase()}&apos;İ KURTAR ({state.activeRescue.secondsLeft}s)
+            </span>
+          </button>
         )}
 
         {/* High BPM Hallucination Whisper Banner */}

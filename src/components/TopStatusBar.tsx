@@ -12,12 +12,18 @@ import {
   KeyRound,
   Map as MapIcon,
   Pause,
+  Radio,
+  Siren,
   Volume2,
   VolumeX,
   Zap,
 } from 'lucide-react';
 import type { FlashlightControlMode, SaveState } from '../types/game';
-import { formatGameClock, getFinalSwitchStatus } from '../game/engine';
+import {
+  computeEmfLevel,
+  formatGameClock,
+  getFinalSwitchStatus,
+} from '../game/engine';
 import { audioEngine } from '../utils/audioEngine';
 
 interface TopStatusBarProps {
@@ -45,6 +51,7 @@ export const TopStatusBar: React.FC<TopStatusBarProps> = ({
   const { boxCount, fuseCount, rejiCount } = getFinalSwitchStatus(state);
   const osmanBpm = state.squad.osman.bpm;
   const isHighStress = osmanBpm >= 135;
+  const emfLevel = computeEmfLevel(state);
 
   return (
     <header
@@ -52,7 +59,7 @@ export const TopStatusBar: React.FC<TopStatusBarProps> = ({
       className="h-10 shrink-0 z-30 w-full px-2 sm:px-3 bg-zinc-950 border-b border-zinc-800/90 flex items-center justify-between gap-2 overflow-hidden"
     >
       {/* Left compact telemetry readout (clean unboxed monospace metrics) */}
-      <div className="flex items-center gap-2 sm:gap-3 font-mono-tech text-[11px] sm:text-xs min-w-0 overflow-hidden">
+      <div className="flex items-center gap-2 sm:gap-2.5 font-mono-tech text-[11px] sm:text-xs min-w-0 overflow-hidden">
         <div className="flex items-center gap-1 text-zinc-100 whitespace-nowrap shrink-0">
           <Clock className="w-3.5 h-3.5 text-red-400" aria-hidden="true" />
           <span className="font-semibold tracking-wider" data-testid="hud-clock">
@@ -104,15 +111,67 @@ export const TopStatusBar: React.FC<TopStatusBarProps> = ({
           <span className="font-semibold">%{batteryRounded}</span>
         </div>
 
-        {isHighStress && (
+        {/* Kerem's Active Role: Live EMF / Signal Bar (ONLY when Kerem is alive & in same room) */}
+        {emfLevel !== null && (
+          <div
+            data-testid="hud-emf-bar"
+            title={`Kerem EMF Tarayıcı — Seviye ${emfLevel}/5`}
+            className={`flex items-center gap-1 pl-2 border-l border-zinc-800 whitespace-nowrap shrink-0 ${
+              emfLevel >= 5
+                ? 'text-red-400 font-bold'
+                : emfLevel >= 3
+                  ? 'text-amber-300'
+                  : 'text-emerald-400'
+            }`}
+          >
+            <Radio className="w-3 h-3 shrink-0" aria-hidden="true" />
+            <span className="text-[10px]">EMF</span>
+            <div className="flex items-end gap-0.5 h-3" aria-label={`EMF ${emfLevel} üzerinden 5`}>
+              {[1, 2, 3, 4, 5].map((lvl) => {
+                const active = lvl <= emfLevel;
+                const barColor =
+                  lvl >= 5
+                    ? 'bg-red-500'
+                    : lvl >= 3
+                      ? 'bg-amber-400'
+                      : 'bg-emerald-400';
+                return (
+                  <span
+                    key={lvl}
+                    style={{ height: `${4 + lvl * 1.6}px` }}
+                    className={`w-1 transition-colors ${
+                      active ? barColor : 'bg-zinc-800'
+                    }`}
+                  />
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Active 50s Rescue Mission Countdown */}
+        {state.activeRescue && (
+          <div
+            data-testid="hud-rescue-timer"
+            className="flex items-center gap-1 px-1.5 py-0.5 bg-red-950/90 border border-red-500/80 text-red-200 text-[10px] font-bold whitespace-nowrap shrink-0 animate-pulse"
+          >
+            <Siren className="w-3 h-3 text-red-400 shrink-0" aria-hidden="true" />
+            <span>
+              KURTARMA: {state.squad[state.activeRescue.targetMemberId].name.toUpperCase()}{' '}
+              {state.activeRescue.secondsLeft}s
+            </span>
+          </div>
+        )}
+
+        {isHighStress && !state.activeRescue && (
           <div className="hidden sm:flex items-center gap-1 text-red-400 font-semibold whitespace-nowrap shrink-0">
             <Activity className="w-3.5 h-3.5" aria-hidden="true" />
             <span>{osmanBpm}</span>
           </div>
         )}
 
-        {(hasKey || rejiCount > 0) && (
-          <div className="hidden md:flex items-center gap-2 pl-2 border-l border-zinc-800 text-amber-300/90 whitespace-nowrap shrink-0 text-[10px]">
+        {(hasKey || rejiCount > 0) && !state.activeRescue && (
+          <div className="hidden lg:flex items-center gap-2 pl-2 border-l border-zinc-800 text-amber-300/90 whitespace-nowrap shrink-0 text-[10px]">
             {hasKey && (
               <span className="flex items-center gap-1" title="Nöbetçi Anahtarı">
                 <KeyRound className="w-3 h-3" />

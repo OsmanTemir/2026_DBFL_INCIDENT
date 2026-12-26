@@ -4,12 +4,14 @@ import { audioEngine } from '../utils/audioEngine';
 
 interface TimelineCodeModalProps {
   expectedCode: string;
+  sefaInRoom?: boolean;
   onSuccess: () => void;
   onClose: () => void;
 }
 
 export const TimelineCodeModal: React.FC<TimelineCodeModalProps> = ({
   expectedCode,
+  sefaInRoom = false,
   onSuccess,
   onClose,
 }) => {
@@ -56,10 +58,16 @@ export const TimelineCodeModal: React.FC<TimelineCodeModalProps> = ({
           </button>
         </div>
 
-        <p className="text-xs text-zinc-400 mb-3">
+        <p className="text-xs text-zinc-400 mb-2.5">
           Projeksiyon perdesinde anlık beliren 4 haneli frekans kodunu girerek
           26 Aralık 2026 zaman döngüsünü kır.
         </p>
+
+        {sefaInRoom && (
+          <div className="mb-3 px-2.5 py-1.5 bg-cyan-950/60 border border-cyan-600/70 font-mono-tech text-[11px] text-cyan-200">
+            SEFA ANALİZİ: Şifrenin ilk iki hanesi <strong>{expectedCode.slice(0, 2)}__</strong>
+          </div>
+        )}
 
         {/* 4-digit display */}
         <div className="grid grid-cols-4 gap-2 mb-3">

@@ -25,7 +25,10 @@ export const IntroSequence: React.FC<IntroSequenceProps> = ({
   const [lineIndex, setLineIndex] = useState(0);
   const [phase, setPhase] = useState<'story' | 'password'>('story');
 
-  const isPowerOut = lineIndex >= 4;
+  const currentLine = lines[lineIndex];
+  const stage = currentLine?.introStage ?? (lineIndex >= 4 ? 'outage' : 'pre_outage');
+  const isPowerOut = stage === 'outage' || stage === 'broadcast';
+  const isOathStage = stage === 'oath';
 
   const enterPasswordPhase = () => {
     onIntroFinished();
@@ -35,8 +38,11 @@ export const IntroSequence: React.FC<IntroSequenceProps> = ({
   const handleNextLine = () => {
     if (lineIndex + 1 < lines.length) {
       const nextIdx = lineIndex + 1;
-      if (nextIdx === 4) {
+      const nextStage = lines[nextIdx]?.introStage;
+      if (nextStage === 'outage' || nextStage === 'broadcast') {
         audioEngine.playStaticGlitch();
+      } else if (nextStage === 'oath' && lines[lineIndex]?.introStage !== 'oath') {
+        audioEngine.playRadioOpen();
       }
       setLineIndex(nextIdx);
     } else {
@@ -56,14 +62,25 @@ export const IntroSequence: React.FC<IntroSequenceProps> = ({
       {/* Intro VHS backdrop */}
       <AssetVisual
         src="/ekip_intro.jpg"
-        alt="00:00 Ekip İntro Kaydı"
+        alt="23:45 - 00:00 Ekip İntro Kaydı"
         variant="scene"
         className={`absolute inset-0 w-full h-full object-cover transition-all duration-500 ${
-          isPowerOut ? 'brightness-[0.22] contrast-125' : 'brightness-75'
+          isPowerOut
+            ? 'brightness-[0.18] contrast-150 animate-projector-flicker'
+            : isOathStage
+              ? 'brightness-[0.68] contrast-110'
+              : 'brightness-[0.88]'
         }`}
       />
       <div className="absolute inset-0 vhs-scanlines pointer-events-none opacity-65" />
       <div className="absolute inset-0 vhs-vignette pointer-events-none" />
+
+      {/* 80.4 MHz Garbled Broadcast Warning Banner */}
+      {phase === 'story' && stage === 'broadcast' && (
+        <div className="absolute top-12 left-1/2 -translate-x-1/2 z-20 px-3.5 py-1 bg-red-950/90 border border-red-500/80 font-mono-tech text-[11px] sm:text-xs text-red-200 tracking-widest animate-screen-shake pointer-events-none">
+          80.4 MHz · KAYNAK BELİRSİZ YAYIN · GSM ŞEBEKESİ YOK
+        </div>
+      )}
 
       {/* Top VHS camera timestamp */}
       <div className="absolute top-3 left-5 right-5 z-20 flex items-center justify-between font-mono-tech text-xs text-zinc-300">
@@ -71,13 +88,19 @@ export const IntroSequence: React.FC<IntroSequenceProps> = ({
           <span className="text-red-500 font-bold">REC</span>
           <span>26.12.2026</span>
           <span aria-hidden="true">·</span>
-          <span>{isPowerOut ? codes.kesintiSaati : '00:00'}</span>
+          <span data-testid="intro-timestamp">{currentLine?.timestamp ?? '00:00'}</span>
+          {stage === 'pre_outage' && (
+            <span className="text-emerald-400/90 font-semibold">· ŞEBEKE AKTİF</span>
+          )}
           {isPowerOut && (
-            <span className="text-red-400 font-semibold">· ELEKTRİK KESİNTİSİ</span>
+            <span className="text-red-400 font-semibold">· ELEKTRİK &amp; ŞEBEKE KESİLDİ</span>
+          )}
+          {isOathStage && (
+            <span className="text-amber-300 font-semibold">· PROTOKOL YEMİNİ</span>
           )}
         </div>
         <div className="text-zinc-400">
-          {phase === 'story' ? `BÖLÜM 0 · KAYIT ${lineIndex + 1}/${lines.length}` : 'GÜVENLİK PROTOKOLÜ'}
+          {phase === 'story' ? `PROLOG · KAYIT ${lineIndex + 1}/${lines.length}` : 'GÜVENLİK PROTOKOLÜ'}
         </div>
       </div>
 

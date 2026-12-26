@@ -10,6 +10,8 @@ interface AssetVisualProps {
     | 'logo'
     | 'afsin_uzak'
     | 'afsin_yakin'
+    | 'afsin_saldiri'
+    | 'afsin_dusmus'
     | 'map';
   label?: string;
   initials?: string;
@@ -166,7 +168,8 @@ export const AssetVisual: React.FC<AssetVisualProps> = ({
     );
   }
 
-  if (variant === 'afsin_yakin') {
+  if (variant === 'afsin_yakin' || variant === 'afsin_saldiri' || variant === 'afsin_dusmus') {
+    const isFallen = variant === 'afsin_dusmus';
     return (
       <div
         aria-label={alt}
@@ -175,28 +178,29 @@ export const AssetVisual: React.FC<AssetVisualProps> = ({
         <svg viewBox="0 0 260 320" className="h-full w-auto">
           <defs>
             <radialGradient id="afsinFaceGlow" cx="50%" cy="42%" r="52%">
-              <stop offset="0%" stopColor="#18181b" />
+              <stop offset="0%" stopColor={isFallen ? '#27272a' : '#2a0808'} />
               <stop offset="70%" stopColor="#050507" />
               <stop offset="100%" stopColor="#000000" stopOpacity="0" />
             </radialGradient>
           </defs>
-          <ellipse cx="130" cy="148" rx="95" ry="135" fill="url(#afsinFaceGlow)" />
-          <path
-            d="M35 320 C45 225, 76 205, 130 205 C184 205, 215 225, 225 320 Z"
-            fill="#040406"
-          />
-          <ellipse cx="130" cy="126" rx="58" ry="78" fill="#09090b" stroke="#27272a" strokeWidth="1.5" />
-          {/* Uncanny hollow eyes & distorted mouth */}
-          <ellipse cx="107" cy="112" rx="13" ry="8" fill="#000" />
-          <ellipse cx="153" cy="112" rx="13" ry="8" fill="#000" />
-          <circle cx="107" cy="112" r="2.8" fill="#fca5a5" />
-          <circle cx="153" cy="112" r="2.8" fill="#fca5a5" />
-          <path
-            d="M106 160 Q130 184 154 160 Q130 168 106 160 Z"
-            fill="#000"
-            stroke="#3f3f46"
-            strokeWidth="1"
-          />
+          <g transform={isFallen ? 'translate(0, 72) rotate(12 130 200)' : undefined}>
+            <ellipse cx="130" cy="148" rx="95" ry="135" fill="url(#afsinFaceGlow)" />
+            <path
+              d="M35 320 C45 225, 76 205, 130 205 C184 205, 215 225, 225 320 Z"
+              fill="#040406"
+            />
+            <ellipse cx="130" cy="126" rx="58" ry="78" fill="#09090b" stroke="#3f3f46" strokeWidth="1.5" />
+            <ellipse cx="107" cy="112" rx="13" ry="8" fill="#000" />
+            <ellipse cx="153" cy="112" rx="13" ry="8" fill="#000" />
+            <circle cx="107" cy="112" r="3.2" fill={isFallen ? '#a1a1aa' : '#ef4444'} />
+            <circle cx="153" cy="112" r="3.2" fill={isFallen ? '#a1a1aa' : '#ef4444'} />
+            <path
+              d={isFallen ? 'M110 166 Q130 156 150 166' : 'M100 156 Q130 190 160 156 Q130 170 100 156 Z'}
+              fill="#000"
+              stroke="#52525b"
+              strokeWidth="1.2"
+            />
+          </g>
         </svg>
       </div>
     );

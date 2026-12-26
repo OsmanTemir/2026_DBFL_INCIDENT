@@ -1,5 +1,6 @@
 import { INITIAL_SQUAD, PASSWORD_POOL, ROAMABLE_BUILDINGS } from '../data/storyData';
 import type {
+  DialogueLine,
   DynamicMatchCodes,
   EmotionMode,
   EndingId,
@@ -8,6 +9,7 @@ import type {
   PasswordQuestion,
   RadioCrisisState,
   SaveState,
+  SceneId,
   SquadMemberId,
 } from '../types/game';
 
@@ -254,26 +256,41 @@ export function createRadioCrisis(
 ): RadioCrisisState {
   const caller = state.squad[callerId];
   const actualGpsLocation = caller.locationLabel;
+  const actualGpsPin = caller.locationPin;
+  const actualGpsScene = caller.locationScene;
 
   if (isMimic) {
-    const fakeLocations = [
-      'Yurt Odası (Oda 204)',
-      'Pansiyon Yemekhanesi',
-      'Konferans Sahnesi',
-      '9/C Sınıfı',
-    ].filter((loc) => loc !== actualGpsLocation);
-    const claimedLocation = fakeLocations[0] ?? 'Pansiyon Önü';
+    const allFakeOptions: Array<{ label: string; pin: MapPinId; scene: SceneId }> = [
+      { label: 'Yurt Odası (Oda 204)', pin: 'pansiyon', scene: 'yurt_odasi' },
+      { label: 'Pansiyon Yemekhanesi', pin: 'pansiyon', scene: 'yemekhane' },
+      { label: 'Konferans Sahnesi', pin: 'konferans_sahne', scene: 'konferans_sahne' },
+      { label: '9/C Sınıfı', pin: 'bahce', scene: 'sinif_9c' },
+    ];
+    const fakeOptions = allFakeOptions.filter(
+      (opt) => opt.label !== actualGpsLocation && opt.pin !== state.squad.osman.locationPin
+    );
+
+    const chosenFake = fakeOptions[0] ?? {
+      label: 'Pansiyon Yemekhanesi',
+      pin: 'pansiyon' as MapPinId,
+      scene: 'yemekhane' as SceneId,
+    };
+
     return {
       crisisIndex,
       callerId,
       isMimic: true,
-      claimedLocation,
+      claimedLocation: chosenFake.label,
+      claimedPin: chosenFake.pin,
+      claimedScene: chosenFake.scene,
       actualGpsLocation,
+      actualGpsPin,
+      actualGpsScene,
       gpsChecked: false,
       passwordAsked: false,
       passwordReplyText: null,
       passwordReplyEmotion: 'tremble',
-      openingMessage: `Osman... beni duyuyor musun? ${claimedLocation} tarafında kapı kapandı, fenerim söndü. Çabuk beni içeri al!`,
+      openingMessage: `Osman... beni duyuyor musun? ${chosenFake.label} kapısı kilitlendi, elektrik panosu yandı! Afşin yaklaşıyor, hemen buraya gel!`,
       openingEmotion: 'tremble',
       durationSec: 12,
     };
@@ -284,15 +301,297 @@ export function createRadioCrisis(
     callerId,
     isMimic: false,
     claimedLocation: actualGpsLocation,
+    claimedPin: actualGpsPin,
+    claimedScene: actualGpsScene,
     actualGpsLocation,
+    actualGpsPin,
+    actualGpsScene,
     gpsChecked: false,
     passwordAsked: false,
     passwordReplyText: null,
     passwordReplyEmotion: 'normal',
-    openingMessage: `Osman! ${actualGpsLocation} tarafındayım, arkamdan ayak sesleri geliyor! Beni yanına al, lütfen hattı kesme!`,
+    openingMessage: `Osman! ${actualGpsLocation} kapısı üzerime kilitlendi, kablolar kopuk! Afşin koridorda yaklaşıyor, 50 saniyeden az vaktim var, hemen buraya koş!`,
     openingEmotion: state.squad.osman.bpm >= 120 ? 'panic' : 'tremble',
     durationSec: 12,
   };
+}
+
+/** Aynı odada bulunan canlı ekip arkadaşları */
+export function isMemberInSameRoom(state: SaveState, id: SquadMemberId): boolean {
+  const member = state.squad[id];
+  if (!member || !member.alive) return false;
+  if (id === 'osman') return true;
+  if (state.currentView === 'map') {
+    return member.locationPin === state.squad.osman.locationPin;
+  }
+  return member.locationScene === state.currentScene;
+}
+
+export function getCompanionsInRoom(state: SaveState): SquadMemberId[] {
+  return (['kerem', 'ebubekir', 'sefa'] as SquadMemberId[]).filter((id) =>
+    isMemberInSameRoom(state, id)
+  );
+}
+
+/** Gizli güven puanını 0..100 arasında günceller */
+export function adjustTrust(current: number, delta: number): number {
+  return Math.max(0, Math.min(100, Math.round(current + delta)));
+}
+
+/** Final Boss arenasında yardıma gelme eşiği (canlı + güven >= 45 + klon değil) */
+export function willHelpInBoss(member: SaveState['squad'][SquadMemberId]): boolean {
+  return member.alive && !member.isMimicRevealed && member.trust >= 45;
+}
+
+const ADJACENT_PINS: Record<MapPinId, MapPinId[]> = {
+  pansiyon: ['konferans_sahne', 'spor_salonu'],
+  spor_salonu: ['pansiyon', 'konferans_sahne'],
+  konferans_sahne: ['pansiyon', 'bahce', 'halisaha'],
+  bahce: ['konferans_sahne', 'halisaha'],
+  halisaha: ['konferans_sahne', 'bahce'],
+};
+
+/**
+ * Kerem (Telsiz & EMF Operatörü) canlı ve Osman'la aynı odadaysa 1..5 arası EMF seviyesi döner.
+ * Kerem ayrıysa veya ölürse null döner (EMF çubuğu kapanır).
+ */
+export function computeEmfLevel(state: SaveState): number | null {
+  if (!isMemberInSameRoom(state, 'kerem')) return null;
+  const osmanPin = state.squad.osman.locationPin;
+  if (state.afsinLocation === osmanPin) {
+    return 5;
+  }
+  if (ADJACENT_PINS[osmanPin]?.includes(state.afsinLocation)) {
+    return state.squad.osman.bpm >= 120 ? 4 : 3;
+  }
+  return state.squad.osman.bpm >= 130 ? 2 : 1;
+}
+
+/**
+ * Konuma göre konuşma filtresi:
+ * Oyuncu eşya aldığında veya nesne incelediğinde SADECE aynı odada bulunan arkadaşlar
+ * normal diyalog kurar. Başka binadaki arkadaş yanındaymış gibi tepki vermez.
+ */
+export function filterDialogueByRoom(
+  lines: import('../types/game').DialogueLine[],
+  state: SaveState
+): import('../types/game').DialogueLine[] {
+  const filtered: import('../types/game').DialogueLine[] = [];
+
+  for (const line of lines) {
+    if (
+      line.speaker === 'kerem' ||
+      line.speaker === 'ebubekir' ||
+      line.speaker === 'sefa'
+    ) {
+      const member = state.squad[line.speaker];
+      if (!member.alive) continue;
+      if (line.isRadioTransmission) {
+        filtered.push(line);
+        continue;
+      }
+      if (isMemberInSameRoom(state, line.speaker)) {
+        filtered.push(line);
+      }
+      // Başka binadaki/odadaki arkadaş yanındaymış gibi tepki vermez -> atla
+      continue;
+    }
+    filtered.push(line);
+  }
+
+  if (filtered.length > 0) return filtered;
+
+  // Eğer tüm satırlar odada olmayan arkadaşlara aitse, Osman kendi gözlemini bildirir
+  const first = lines[0];
+  if (!first) return [];
+  return [
+    {
+      speaker: 'osman',
+      speakerName: 'OSMAN',
+      portrait: '/profil_osman.jpg',
+      text: first.text,
+      emotion: first.emotion,
+    },
+  ];
+}
+
+export interface DoorScoutOutcome {
+  safe: boolean;
+  injured: boolean;
+  fatal: boolean;
+  trustDelta: number;
+  bpmDelta: number;
+  reportLine: string;
+}
+
+/** Şüpheli kapıya yanındaki birini önden yollama sonucu */
+export function resolveSuspiciousDoorScout(
+  memberId: SquadMemberId,
+  afsinPresent: boolean,
+  previousDangerCount = 0,
+  rng: Rng = Math.random
+): DoorScoutOutcome {
+  const roll = rng();
+
+  if (memberId === 'ebubekir') {
+    const trustDelta = previousDangerCount >= 1 ? -8 : -2;
+    if (!afsinPresent || roll < 0.88) {
+      return {
+        safe: true,
+        injured: false,
+        fatal: false,
+        trustDelta,
+        bpmDelta: afsinPresent ? 18 : 6,
+        reportLine: afsinPresent
+          ? 'Ebubekir kapıyı omzuyla yokladı! Karanlıkta bir gölge savruldu ama refleksiyle geri çekilip kapıyı tuttu — geçebiliriz!'
+          : 'Ebubekir önden girip köşeleri kontrol etti. "Temiz Osman, sadece rüzgar cızırtısı. Gir."',
+      };
+    }
+    return {
+      safe: false,
+      injured: true,
+      fatal: false,
+      trustDelta: -10,
+      bpmDelta: 30,
+      reportLine:
+        'Ebubekir içeri adım atar atmaz kapı sertçe çarptı! Omzunu sıyırdı ama ayakta: "İçerideymiş... geri çekilmedim ama dikkatli ol!"',
+    };
+  }
+
+  // Kerem veya Sefa öne sürüldüğünde güven belirgin düşer ve tehlike yüksektir
+  const trustDelta = -18 - previousDangerCount * 10;
+  if (!afsinPresent && roll < 0.72) {
+    return {
+      safe: true,
+      injured: false,
+      fatal: false,
+      trustDelta,
+      bpmDelta: 16,
+      reportLine:
+        memberId === 'kerem'
+          ? 'Kerem tereddütle içeri baktı. "Temiz... ama neden hep beni öne sürüyorsun Osman?"'
+          : 'Sefa kapıyı titreyen elle araladı. "Kimse yok... bir dahakine kendin baksan iyi olur."',
+    };
+  }
+
+  if (afsinPresent && (roll >= 0.45 || previousDangerCount >= 1)) {
+    const fatal = previousDangerCount >= 1 && roll >= 0.6;
+    return {
+      safe: false,
+      injured: true,
+      fatal,
+      trustDelta: trustDelta - 10,
+      bpmDelta: 42,
+      reportLine: fatal
+        ? 'Kapı aralandığı an karanlıktan uzun bir kol uzandı! İçeri çekildi ve kapı yüzümüze kapandı...'
+        : 'İçerideki karanlık aniden üstüne atıldı! Güçlükle geri sıçradı, nefesi kesilmiş durumda ve sana güveni sarsıldı!',
+    };
+  }
+
+  return {
+    safe: true,
+    injured: true,
+    fatal: false,
+    trustDelta,
+    bpmDelta: 24,
+    reportLine:
+      'Kapı gıcırdayarak açıldığında soğuk bir darbe hissetti ve sendeledi. "Burası hiç tekin değil Osman!"',
+  };
+}
+
+export interface CompanionRescueOutcome {
+  rescued: boolean;
+  senderDied: boolean;
+  callerDied: boolean;
+  mimicExposed: boolean;
+  infiltrated: boolean;
+  trustDelta: number;
+}
+
+/** Yardıma yanındaki başka bir arkadaşı gönderme sonucu */
+export function resolveCompanionRescue(
+  senderId: SquadMemberId,
+  isMimic: boolean,
+  rng: Rng = Math.random
+): CompanionRescueOutcome {
+  const roll = rng();
+
+  if (isMimic) {
+    if (senderId === 'ebubekir') {
+      return {
+        rescued: false,
+        senderDied: false,
+        callerDied: false,
+        mimicExposed: true,
+        infiltrated: false,
+        trustDelta: 8,
+      };
+    }
+    if (roll < 0.55) {
+      return {
+        rescued: false,
+        senderDied: true,
+        callerDied: false,
+        mimicExposed: true,
+        infiltrated: false,
+        trustDelta: -15,
+      };
+    }
+    return {
+      rescued: false,
+      senderDied: false,
+      callerDied: false,
+      mimicExposed: false,
+      infiltrated: true,
+      trustDelta: -10,
+    };
+  }
+
+  if (senderId === 'ebubekir') {
+    if (roll < 0.88) {
+      return {
+        rescued: true,
+        senderDied: false,
+        callerDied: false,
+        mimicExposed: false,
+        infiltrated: false,
+        trustDelta: 12,
+      };
+    }
+    return {
+      rescued: false,
+      senderDied: false,
+      callerDied: true,
+      mimicExposed: false,
+      infiltrated: false,
+      trustDelta: -10,
+    };
+  }
+
+  if (roll < 0.52) {
+    return {
+      rescued: true,
+      senderDied: false,
+      callerDied: false,
+      mimicExposed: false,
+      infiltrated: false,
+      trustDelta: 6,
+    };
+  }
+
+  return {
+    rescued: false,
+    senderDied: false,
+    callerDied: true,
+    mimicExposed: false,
+    infiltrated: false,
+    trustDelta: -14,
+  };
+}
+
+/** Sefa sağ ve güveni yüksekse Boss savunma turu 8 sn, aksi halde 10 sn sürer */
+export function getBossDefenseDuration(sefaAssists: boolean): number {
+  return sefaAssists ? 8 : 10;
 }
 
 export function createInitialSaveState(
@@ -308,7 +607,7 @@ export function createInitialSaveState(
   };
 
   return {
-    version: 2,
+    version: 3,
     chapter: 1,
     minutesSinceMidnight: 0, // Saat 00:00'dan doğal başlar
     battery: 100,
@@ -331,6 +630,7 @@ export function createInitialSaveState(
     triggeredCrisisMilestones: [],
     afsinLocation: 'konferans_sahne',
     encountersSurvived: 0,
+    activeRescue: null,
   };
 }
 
