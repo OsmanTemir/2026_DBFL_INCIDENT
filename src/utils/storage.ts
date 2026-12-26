@@ -102,7 +102,13 @@ export function loadSave(storage?: KeyValueStorage): SaveState | null {
     if (!parsed || typeof parsed !== 'object' || !parsed.codes || !parsed.squad) {
       return null;
     }
-    return parsed;
+    return {
+      ...parsed,
+      triggeredCrisisMilestones: Array.isArray(parsed.triggeredCrisisMilestones)
+        ? parsed.triggeredCrisisMilestones
+        : [],
+      afsinLocation: parsed.afsinLocation ?? 'konferans_sahne',
+    };
   } catch {
     return null;
   }

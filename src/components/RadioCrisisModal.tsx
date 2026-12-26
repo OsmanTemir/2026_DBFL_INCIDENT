@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  Clock,
   MapPin,
   PhoneOff,
   Radio,
@@ -24,6 +25,7 @@ interface RadioCrisisModalProps {
   onAskPassword: () => void;
   onAcceptCaller: () => void;
   onCutSignal: () => void;
+  onTimeout: () => void;
 }
 
 function renderAnimatedText(text: string, emotion: EmotionMode) {
@@ -61,12 +63,16 @@ export const RadioCrisisModal: React.FC<RadioCrisisModalProps> = ({
   onAskPassword,
   onAcceptCaller,
   onCutSignal,
+  onTimeout,
 }) => {
   const [cutGlitchLine, setCutGlitchLine] = useState<string | null>(null);
+  const [secondsLeft, setSecondsLeft] = useState<number>(crisis.durationSec);
+  const barRef = useRef<HTMLDivElement | null>(null);
+  const resolvedRef = useRef(false);
 
+  // Voice cue on entry
   useEffect(() => {
     audioEngine.playRadioOpen();
-    // Play brief voice sample matching mimic/real tone
     const timers: number[] = [];
     for (let i = 0; i < 6; i++) {
       timers.push(
@@ -82,6 +88,48 @@ export const RadioCrisisModal: React.FC<RadioCrisisModalProps> = ({
     return () => timers.forEach((t) => window.clearTimeout(t));
   }, [crisis.callerId, crisis.isMimic, crisis.openingEmotion]);
 
+  // 12-second urgent countdown timer
+  useEffect(() => {
+    resolvedRef.current = false;
+    setSecondsLeft(crisis.durationSec);
+    const startTs = performance.now();
+    const totalMs = crisis.durationSec * 1000;
+    let lastWholeSec = crisis.durationSec;
+    let rafId = 0;
+
+    const tick = (now: number) => {
+      if (resolvedRef.current) return;
+      const elapsed = now - startTs;
+      const remainMs = Math.max(0, totalMs - elapsed);
+      const ratio = remainMs / totalMs;
+
+      if (barRef.current) {
+        barRef.current.style.transform = `scaleX(${ratio})`;
+      }
+
+      const whole = Math.ceil(remainMs / 1000);
+      if (whole !== lastWholeSec) {
+        lastWholeSec = whole;
+        setSecondsLeft(whole);
+        if (whole <= 4 && whole > 0) {
+          audioEngine.playHeartbeat(1.2);
+        }
+      }
+
+      if (remainMs <= 0) {
+        resolvedRef.current = true;
+        audioEngine.playRadioClose();
+        onTimeout();
+        return;
+      }
+
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [crisis.crisisIndex, crisis.durationSec, onTimeout]);
+
   const replayVoiceCue = () => {
     audioEngine.unlock();
     for (let i = 0; i < 7; i++) {
@@ -95,13 +143,22 @@ export const RadioCrisisModal: React.FC<RadioCrisisModalProps> = ({
     }
   };
 
+  const handleAccept = () => {
+    if (resolvedRef.current) return;
+    resolvedRef.current = true;
+    audioEngine.playRadioClose();
+    onAcceptCaller();
+  };
+
   const handleCut = () => {
+    if (resolvedRef.current) return;
+    resolvedRef.current = true;
     if (crisis.isMimic) {
       audioEngine.playStaticGlitch();
       setCutGlitchLine('H4-HA-HA... SESİNİ KOPYALAMAYA ÇOK YAKINDIM OSMAN...');
       window.setTimeout(() => {
         onCutSignal();
-      }, 1450);
+      }, 1350);
     } else {
       audioEngine.playRadioClose();
       onCutSignal();
@@ -109,35 +166,61 @@ export const RadioCrisisModal: React.FC<RadioCrisisModalProps> = ({
   };
 
   const hasGpsMismatch = crisis.claimedLocation !== crisis.actualGpsLocation;
+  const isUrgent = secondsLeft <= 4;
 
   return (
     <div
       role="dialog"
       aria-label="Telsiz acil çağrı krizi"
-      className="fixed inset-0 z-50 bg-black/82 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-2.5 sm:p-4 overflow-y-auto"
     >
-      <div className="w-full max-w-2xl bg-zinc-950 border border-amber-500/60 shadow-[0_24px_70px_rgba(0,0,0,0.95)] p-4 sm:p-5">
-        {/* Header */}
-        <div className="flex items-center justify-between gap-2 pb-2.5 mb-3 border-b border-zinc-800">
-          <div className="flex items-center gap-2">
-            <Radio className="w-4 h-4 text-amber-400" />
-            <span className="font-mono-tech text-xs font-semibold text-amber-300 tracking-wider">
-              GELEN TELSİZ ÇAĞRISI · {caller.name.toUpperCase()}
+      <div className="w-full max-w-2xl max-h-[94dvh] overflow-y-auto bg-zinc-950 border border-amber-500/70 shadow-[0_24px_70px_rgba(0,0,0,0.95)] p-3.5 sm:p-4 my-auto">
+        {/* Header with 12-Second Countdown */}
+        <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-zinc-800">
+          <div className="flex items-center gap-2 min-w-0">
+            <Radio className="w-4 h-4 text-amber-400 shrink-0" />
+            <span className="font-mono-tech text-[11px] sm:text-xs font-semibold text-amber-300 tracking-wider truncate">
+              TELSİZ KRİZİ #{crisis.crisisIndex}/3 · {caller.name.toUpperCase()}
             </span>
           </div>
-          <button
-            type="button"
-            onClick={replayVoiceCue}
-            className="flex items-center gap-1 px-2.5 py-1 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-[11px] font-mono-tech text-zinc-200 cursor-pointer"
-          >
-            <Volume2 className="w-3.5 h-3.5 text-amber-400" />
-            SESİ DİNLE
-          </button>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <div
+              data-testid="crisis-countdown"
+              className={`flex items-center gap-1 font-mono-tech text-xs font-bold px-2 py-0.5 border ${
+                isUrgent
+                  ? 'bg-red-950 border-red-500 text-red-200'
+                  : 'bg-zinc-900 border-amber-500/60 text-amber-300'
+              }`}
+            >
+              <Clock className="w-3.5 h-3.5" />
+              <span>{secondsLeft}s</span>
+            </div>
+
+            <button
+              type="button"
+              onClick={replayVoiceCue}
+              className="flex items-center gap-1 px-2 py-1 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-[10px] sm:text-[11px] font-mono-tech text-zinc-200 cursor-pointer"
+            >
+              <Volume2 className="w-3.5 h-3.5 text-amber-400" />
+              SES
+            </button>
+          </div>
+        </div>
+
+        {/* 12-Second Smooth Depleting Countdown Bar */}
+        <div className="w-full h-1.5 bg-zinc-900 mb-3 overflow-hidden">
+          <div
+            ref={barRef}
+            className={`w-full h-full origin-left ${
+              isUrgent ? 'bg-red-500' : 'bg-amber-400'
+            }`}
+          />
         </div>
 
         {/* Caller visual + transmission */}
-        <div className="flex items-start gap-3.5 mb-3.5">
-          <div className="w-16 h-16 sm:w-20 sm:h-20 shrink-0 border border-zinc-700 bg-black overflow-hidden">
+        <div className="flex items-start gap-3 mb-3">
+          <div className="w-14 h-14 sm:w-16 sm:h-16 shrink-0 border border-zinc-700 bg-black overflow-hidden">
             <AssetVisual
               src={cutGlitchLine ? '/afsin_yakin.png' : caller.portrait}
               alt={caller.name}
@@ -147,39 +230,36 @@ export const RadioCrisisModal: React.FC<RadioCrisisModalProps> = ({
             />
           </div>
 
-          <div className="flex-1 min-w-0 space-y-2">
+          <div className="flex-1 min-w-0 space-y-1.5">
             {cutGlitchLine ? (
-              <p className="text-sm sm:text-base font-bold text-red-400 leading-relaxed">
+              <p className="text-sm font-bold text-red-400 leading-relaxed">
                 {renderAnimatedText(cutGlitchLine, 'glitch')}
               </p>
             ) : (
               <>
-                <p className="text-xs sm:text-sm text-zinc-100 leading-relaxed bg-zinc-900/80 border border-zinc-800 px-3 py-2">
-                  "{renderAnimatedText(crisis.openingMessage, crisis.openingEmotion)}"
+                <p className="text-xs sm:text-sm text-zinc-100 leading-snug bg-zinc-900/80 border border-zinc-800 px-2.5 py-1.5">
+                  &quot;
+                  {renderAnimatedText(crisis.openingMessage, crisis.openingEmotion)}
+                  &quot;
                 </p>
 
-                {/* GPS verification result */}
                 {crisis.gpsChecked && (
                   <div
-                    className={`px-3 py-1.5 border font-mono-tech text-[11px] sm:text-xs ${
+                    className={`px-2.5 py-1 border font-mono-tech text-[10px] sm:text-xs ${
                       hasGpsMismatch
-                        ? 'bg-red-950/70 border-red-700/80 text-red-200'
+                        ? 'bg-red-950/75 border-red-700/80 text-red-200'
                         : 'bg-emerald-950/60 border-emerald-700/80 text-emerald-200'
                     }`}
                   >
-                    <strong>GPS ÇELİŞKİ KONTROLÜ:</strong> Arayan &quot;
-                    {crisis.claimedLocation}&quot; diyor · Harita GPS sinyali:{' '}
-                    <span className="underline">{crisis.actualGpsLocation}</span>
-                    {hasGpsMismatch
-                      ? ' — UYARI: KONUM ÇELİŞKİSİ!'
-                      : ' — Konum eşleşti.'}
+                    <strong>GPS:</strong> Beyan &quot;{crisis.claimedLocation}&quot; ·
+                    Sinyal: <span className="underline">{crisis.actualGpsLocation}</span>
+                    {hasGpsMismatch ? ' — ÇELİŞKİ!' : ' — Eşleşti.'}
                   </div>
                 )}
 
-                {/* Password verification result */}
                 {crisis.passwordAsked && crisis.passwordReplyText && (
-                  <div className="px-3 py-2 bg-zinc-900/90 border border-zinc-700 text-xs sm:text-sm text-zinc-100">
-                    <div className="font-mono-tech text-[10px] text-amber-400 mb-1">
+                  <div className="px-2.5 py-1.5 bg-zinc-900/90 border border-zinc-700 text-xs text-zinc-100">
+                    <div className="font-mono-tech text-[10px] text-amber-400 mb-0.5">
                       SORU: {selectedQuestion.question}
                     </div>
                     <div>
@@ -199,8 +279,8 @@ export const RadioCrisisModal: React.FC<RadioCrisisModalProps> = ({
 
         {/* Investigation & Decision Controls */}
         {!cutGlitchLine && (
-          <div className="space-y-2.5 pt-2 border-t border-zinc-800">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <div className="space-y-2 pt-2 border-t border-zinc-800">
+            <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
                 disabled={crisis.gpsChecked}
@@ -208,12 +288,12 @@ export const RadioCrisisModal: React.FC<RadioCrisisModalProps> = ({
                   audioEngine.playClick();
                   onCheckGps();
                 }}
-                className="flex items-center justify-center gap-1.5 px-3 py-2 bg-zinc-900 hover:bg-zinc-800 disabled:opacity-50 border border-zinc-700 text-xs font-mono-tech text-zinc-100 cursor-pointer disabled:cursor-default"
+                className="flex items-center justify-center gap-1 px-2.5 py-1.5 bg-zinc-900 hover:bg-zinc-800 disabled:opacity-50 border border-zinc-700 text-[11px] font-mono-tech text-zinc-100 cursor-pointer disabled:cursor-default"
               >
-                <MapPin className="w-3.5 h-3.5 text-amber-400" />
-                {crisis.gpsChecked
-                  ? 'GPS KONTROL EDİLDİ'
-                  : '1. HARİTA GPS KONTROL ET'}
+                <MapPin className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                <span className="truncate">
+                  {crisis.gpsChecked ? 'GPS KONTROL EDİLDİ' : '1. GPS KONTROL ET'}
+                </span>
               </button>
 
               <button
@@ -223,23 +303,20 @@ export const RadioCrisisModal: React.FC<RadioCrisisModalProps> = ({
                   audioEngine.playRadioOpen();
                   onAskPassword();
                 }}
-                className="flex items-center justify-center gap-1.5 px-3 py-2 bg-zinc-900 hover:bg-zinc-800 disabled:opacity-50 border border-zinc-700 text-xs font-mono-tech text-zinc-100 cursor-pointer disabled:cursor-default"
+                className="flex items-center justify-center gap-1 px-2.5 py-1.5 bg-zinc-900 hover:bg-zinc-800 disabled:opacity-50 border border-zinc-700 text-[11px] font-mono-tech text-zinc-100 cursor-pointer disabled:cursor-default"
               >
-                <ShieldQuestion className="w-3.5 h-3.5 text-amber-400" />
-                {crisis.passwordAsked
-                  ? 'PAROLA SORULDU'
-                  : '2. GÜVENLİK PAROLASINI SOR'}
+                <ShieldQuestion className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                <span className="truncate">
+                  {crisis.passwordAsked ? 'PAROLA SORULDU' : '2. PAROLAYI SOR'}
+                </span>
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
-                onClick={() => {
-                  audioEngine.playRadioClose();
-                  onAcceptCaller();
-                }}
-                className="flex items-center justify-center gap-2 px-3 py-2.5 bg-emerald-950/80 hover:bg-emerald-900/80 border border-emerald-600/80 text-emerald-100 font-display text-base font-bold tracking-wider cursor-pointer"
+                onClick={handleAccept}
+                className="flex items-center justify-center gap-1.5 px-3 py-2 bg-emerald-950/85 hover:bg-emerald-900/85 border border-emerald-600/80 text-emerald-100 font-display text-sm sm:text-base font-bold tracking-wider cursor-pointer"
               >
                 <UserCheck className="w-4 h-4" />
                 EKİBE AL / KAPIYI AÇ
@@ -248,7 +325,7 @@ export const RadioCrisisModal: React.FC<RadioCrisisModalProps> = ({
               <button
                 type="button"
                 onClick={handleCut}
-                className="flex items-center justify-center gap-2 px-3 py-2.5 bg-red-950/85 hover:bg-red-900/90 border border-red-600/80 text-red-100 font-display text-base font-bold tracking-wider cursor-pointer"
+                className="flex items-center justify-center gap-1.5 px-3 py-2 bg-red-950/85 hover:bg-red-900/90 border border-red-600/80 text-red-100 font-display text-sm sm:text-base font-bold tracking-wider cursor-pointer"
               >
                 <PhoneOff className="w-4 h-4" />
                 SİNYALİ KES

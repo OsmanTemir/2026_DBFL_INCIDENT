@@ -1,9 +1,10 @@
-import { INITIAL_SQUAD, PASSWORD_POOL } from '../data/storyData';
+import { INITIAL_SQUAD, PASSWORD_POOL, ROAMABLE_BUILDINGS } from '../data/storyData';
 import type {
   DynamicMatchCodes,
   EmotionMode,
   EndingId,
   Hotspot,
+  MapPinId,
   PasswordQuestion,
   RadioCrisisState,
   SaveState,
@@ -32,10 +33,10 @@ function reverseTurkishWord(word: string): string {
 }
 
 export function generateDynamicMatchCodes(rng: Rng = Math.random): DynamicMatchCodes {
-  const teamNum = 10 + Math.floor(rng() * 89); // 10..98
-  const freqInt = 78 + Math.floor(rng() * 14); // 78..91
-  const freqDec = Math.floor(rng() * 9) + 1; // 1..9
-  const blackoutMin = 11 + Math.floor(rng() * 18); // 00:11..00:28
+  const teamNum = 10 + Math.floor(rng() * 89);
+  const freqInt = 78 + Math.floor(rng() * 14);
+  const freqDec = Math.floor(rng() * 9) + 1;
+  const blackoutMin = 11 + Math.floor(rng() * 18);
   const tersKelime = pickOne(REVERSIBLE_WORDS, rng);
   const sacmaKelime = pickOne(ABSURD_WORDS, rng);
   const protoLetter = pickOne(['K', 'D', 'F', 'B', 'M'], rng);
@@ -56,8 +57,7 @@ export function generateDynamicMatchCodes(rng: Rng = Math.random): DynamicMatchC
 }
 
 /**
- * 12'li havuzdan gizlice tam 1 Kolay + 1 Orta + 1 Zor seçer
- * ve Fisher-Yates ile karıştırır (zorluk seviyesi asla UI'da gösterilmez).
+ * 12'li havuzdan gizlice tam 1 Kolay + 1 Orta + 1 Zor seçer ve karıştırır.
  */
 export function selectThreeHiddenPasswords(rng: Rng = Math.random): PasswordQuestion[] {
   const easy = PASSWORD_POOL.filter((q) => q.difficulty === 'easy');
@@ -70,7 +70,6 @@ export function selectThreeHiddenPasswords(rng: Rng = Math.random): PasswordQues
     pickOne(hard, rng),
   ];
 
-  // Fisher-Yates shuffle
   for (let i = chosen.length - 1; i > 0; i--) {
     const j = Math.floor(rng() * (i + 1));
     const tmp = chosen[i];
@@ -88,12 +87,6 @@ export interface PasswordReplyResult {
   stuttered: boolean;
 }
 
-/**
- * Gizli zorluk olasılık tablosu:
- * - Kolay: Afşin %65 doğru bilir; gerçek arkadaş %100 sakin ve doğru bilir.
- * - Orta: Afşin %35 doğru bilir; gerçek arkadaş %90 doğru bilir.
- * - Zor: Afşin sadece %10 doğru bilir; gerçek arkadaş %25 panikle titreyerek kekeler.
- */
 export function evaluatePasswordAnswer(
   question: PasswordQuestion,
   codes: DynamicMatchCodes,
@@ -129,7 +122,6 @@ export function evaluatePasswordAnswer(
     };
   }
 
-  // Real teammate
   if (question.difficulty === 'easy') {
     return {
       text: `${expected}. Sakin ol Osman, gerçekten benim!`,
@@ -156,7 +148,6 @@ export function evaluatePasswordAnswer(
     };
   }
 
-  // Hard question for real friend: 25% panic stutter with trembling letters, 75% correct under stress
   if (roll < 0.25) {
     const stutterText = question.stutterFormatter
       ? question.stutterFormatter(expected)
@@ -177,10 +168,6 @@ export function evaluatePasswordAnswer(
   };
 }
 
-/**
- * Görünmeden Etkileşim Yok Kuralı:
- * Yalnızca fener AÇIKKEN ve huzmenin merkezi nesnenin menziline girdiğinde tıklanabilir.
- */
 export function isHotspotIlluminated(
   hotspot: Pick<Hotspot, 'x' | 'y' | 'radius'>,
   lightPos: { x: number; y: number },
@@ -194,7 +181,6 @@ export function isHotspotIlluminated(
   return dist <= Math.max(hotspot.radius, beamRadiusPct);
 }
 
-/** Saat formatlayıcı: 0 -> "00:00", 360 -> "06:00" */
 export function formatGameClock(minutesSinceMidnight: number): string {
   const clamped = Math.max(0, Math.min(360, Math.floor(minutesSinceMidnight)));
   const hh = Math.floor(clamped / 60);
@@ -202,14 +188,66 @@ export function formatGameClock(minutesSinceMidnight: number): string {
   return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
 }
 
-export function deriveChapter(minutesSinceMidnight: number): 1 | 2 | 3 | 4 {
-  if (minutesSinceMidnight < 90) return 1;
-  if (minutesSinceMidnight < 180) return 2;
-  if (minutesSinceMidnight < 255) return 3;
-  return 4;
+export function deriveChapter(blackBoxCount: number, minutesSinceMidnight: number): 1 | 2 | 3 | 4 {
+  if (blackBoxCount >= 4 || minutesSinceMidnight >= 180) return 4;
+  if (blackBoxCount >= 2 || minutesSinceMidnight >= 90) return 3;
+  if (blackBoxCount >= 1 || minutesSinceMidnight >= 30) return 2;
+  return 1;
+}
+
+/** Dinamik Gezen Afşin: bir önceki binadan farklı yeni bir bina seçer */
+export function pickNextAfsinBuilding(
+  current: MapPinId,
+  rng: Rng = Math.random
+): MapPinId {
+  const candidates = ROAMABLE_BUILDINGS.filter((b) => b !== current);
+  return pickOne(candidates, rng);
+}
+
+/** Nabız sınırlandırıcı (68..175 BPM) */
+export function clampBpm(bpm: number): number {
+  return Math.max(68, Math.min(175, Math.round(bpm)));
+}
+
+/** 5 Kara Kutu + 2 Projektör Sigortası final gereksinim kontrolü */
+export function getFinalSwitchStatus(state: SaveState): {
+  ready: boolean;
+  boxCount: number;
+  fuseCount: number;
+  rejiCount: number;
+} {
+  const boxCount = state.blackBoxes.length;
+  const fuseCount =
+    (state.inventory.includes('projektor_sigortasi_1') ? 1 : 0) +
+    (state.inventory.includes('projektor_sigortasi_2') ? 1 : 0);
+  const rejiCount =
+    (state.inventory.includes('reji_parca_1') ? 1 : 0) +
+    (state.inventory.includes('reji_parca_2') ? 1 : 0);
+
+  return {
+    ready: boxCount >= 5 && fuseCount >= 2,
+    boxCount,
+    fuseCount,
+    rejiCount,
+  };
+}
+
+/** 1., 3. ve 4. Kara Kutu sonrası tetiklenecek 12 saniyelik kriz kontrolü */
+export function getPendingCrisisMilestone(
+  blackBoxCount: number,
+  triggeredMilestones: number[]
+): number | null {
+  const milestones = [1, 3, 4];
+  for (const m of milestones) {
+    if (blackBoxCount >= m && !triggeredMilestones.includes(m)) {
+      return m;
+    }
+  }
+  return null;
 }
 
 export function createRadioCrisis(
+  crisisIndex: number,
   callerId: SquadMemberId,
   isMimic: boolean,
   state: SaveState
@@ -219,13 +257,14 @@ export function createRadioCrisis(
 
   if (isMimic) {
     const fakeLocations = [
-      'Pansiyon Koridoru',
-      'Okul Bahçesi',
-      'Konferans Salonu',
+      'Yurt Odası (Oda 204)',
+      'Pansiyon Yemekhanesi',
+      'Konferans Sahnesi',
       '9/C Sınıfı',
     ].filter((loc) => loc !== actualGpsLocation);
     const claimedLocation = fakeLocations[0] ?? 'Pansiyon Önü';
     return {
+      crisisIndex,
       callerId,
       isMimic: true,
       claimedLocation,
@@ -234,12 +273,14 @@ export function createRadioCrisis(
       passwordAsked: false,
       passwordReplyText: null,
       passwordReplyEmotion: 'tremble',
-      openingMessage: `Osman... beni duyuyor musun? ${claimedLocation} tarafında kapı kapandı, fenerim söndü. Yanına geliyorum, kapıyı aç!`,
+      openingMessage: `Osman... beni duyuyor musun? ${claimedLocation} tarafında kapı kapandı, fenerim söndü. Çabuk beni içeri al!`,
       openingEmotion: 'tremble',
+      durationSec: 12,
     };
   }
 
   return {
+    crisisIndex,
     callerId,
     isMimic: false,
     claimedLocation: actualGpsLocation,
@@ -249,7 +290,8 @@ export function createRadioCrisis(
     passwordReplyText: null,
     passwordReplyEmotion: 'normal',
     openingMessage: `Osman! ${actualGpsLocation} tarafındayım, arkamdan ayak sesleri geliyor! Beni yanına al, lütfen hattı kesme!`,
-    openingEmotion: state.minutesSinceMidnight >= 240 ? 'panic' : 'tremble',
+    openingEmotion: state.squad.osman.bpm >= 120 ? 'panic' : 'tremble',
+    durationSec: 12,
   };
 }
 
@@ -266,9 +308,9 @@ export function createInitialSaveState(
   };
 
   return {
-    version: 1,
+    version: 2,
     chapter: 1,
-    minutesSinceMidnight: 15,
+    minutesSinceMidnight: 0, // Saat 00:00'dan doğal başlar
     battery: 100,
     currentView: 'map',
     currentScene: 'bahce',
@@ -286,6 +328,8 @@ export function createInitialSaveState(
     squad: squadCopy,
     visitedScenes: [],
     radioCrisesResolved: 0,
+    triggeredCrisisMilestones: [],
+    afsinLocation: 'konferans_sahne',
     encountersSurvived: 0,
   };
 }
@@ -296,9 +340,7 @@ export interface EndingResolutionInput {
   state: SaveState;
 }
 
-/**
- * 5 Ana Son çözümleyicisi
- */
+/** 5 Ana Son çözümleyicisi (Pacifist için 4 sağ + 5 Kara Kutu) */
 export function resolveEnding({
   timelineBroken = false,
   caughtOrDrained = false,
@@ -317,7 +359,7 @@ export function resolveEnding({
   const allAlive = (['osman', 'kerem', 'ebubekir', 'sefa'] as SquadMemberId[]).every(
     (id) => state.squad[id].alive
   );
-  const allBoxes = state.blackBoxes.length >= 3;
+  const allBoxes = state.blackBoxes.length >= 5;
 
   if (allAlive && allBoxes) {
     return 'pacifist';
@@ -326,6 +368,18 @@ export function resolveEnding({
   return 'sole_survivor';
 }
 
-export function isTimingBarInSweetSpot(cursorPct: number): boolean {
-  return cursorPct >= 38 && cursorPct <= 62;
+/** Aşamalı Boss Timing Barı orta hedef bölgesi */
+export function getTimingSweetSpot(phase = 1): { min: number; max: number; speed: number } {
+  if (phase >= 3) {
+    return { min: 41, max: 59, speed: 205 };
+  }
+  if (phase === 2) {
+    return { min: 39, max: 61, speed: 168 };
+  }
+  return { min: 36, max: 64, speed: 132 };
+}
+
+export function isTimingBarInSweetSpot(cursorPct: number, phase = 1): boolean {
+  const { min, max } = getTimingSweetSpot(phase);
+  return cursorPct >= min && cursorPct <= max;
 }

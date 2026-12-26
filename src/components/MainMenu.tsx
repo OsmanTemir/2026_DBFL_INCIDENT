@@ -83,7 +83,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
 
           <div>
             <p className="font-mono-tech text-xs text-zinc-400 tracking-widest mb-1">
-              DÜZİÇİ BİLİM FEN LİSESİ · GECE KAYDI
+              DEVLET BAHÇELİ FEN LİSESİ · GECE KAYDI
             </p>
             <h1 className="font-display text-4xl sm:text-6xl font-bold tracking-tight text-zinc-100 leading-none text-balance">
               2026 DBFL INCIDENT

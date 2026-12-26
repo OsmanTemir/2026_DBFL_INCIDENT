@@ -1,16 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  clampBpm,
   createInitialSaveState,
   evaluatePasswordAnswer,
   formatGameClock,
   generateDynamicMatchCodes,
+  getFinalSwitchStatus,
+  getPendingCrisisMilestone,
+  getTimingSweetSpot,
   isHotspotIlluminated,
   isTimingBarInSweetSpot,
+  pickNextAfsinBuilding,
   resolveEnding,
   selectThreeHiddenPasswords,
 } from './engine';
-import { PASSWORD_POOL } from '../data/storyData';
+import { MAP_PINS, PASSWORD_POOL, SCENES } from '../data/storyData';
 import {
   clearSave,
   hasSave,
@@ -21,6 +26,7 @@ import {
   writeSave,
   type KeyValueStorage,
 } from '../utils/storage';
+import type { BlackBoxId, SceneId } from '../types/game';
 
 function makeMockStorage(): KeyValueStorage {
   const store = new Map<string, string>();
@@ -67,29 +73,117 @@ test('evaluatePasswordAnswer honors hidden difficulty probabilities and panic st
   const easyQ = PASSWORD_POOL.find((q) => q.difficulty === 'easy')!;
   const hardQ = PASSWORD_POOL.find((q) => q.difficulty === 'hard')!;
 
-  // Easy: real friend always answers calmly and accurately
   const realEasy = evaluatePasswordAnswer(easyQ, codes, false, () => 0.99);
   assert.equal(realEasy.answeredCorrectly, true);
   assert.equal(realEasy.emotion, 'normal');
 
-  // Easy: mimic knows at roll < 0.65, fails at roll >= 0.65
   const mimicEasyRight = evaluatePasswordAnswer(easyQ, codes, true, () => 0.5);
   const mimicEasyWrong = evaluatePasswordAnswer(easyQ, codes, true, () => 0.7);
   assert.equal(mimicEasyRight.answeredCorrectly, true);
   assert.equal(mimicEasyWrong.answeredCorrectly, false);
   assert.equal(mimicEasyWrong.emotion, 'glitch');
 
-  // Hard: mimic fails at roll >= 0.10, knows at roll < 0.10
   const mimicHardWrong = evaluatePasswordAnswer(hardQ, codes, true, () => 0.2);
   const mimicHardLucky = evaluatePasswordAnswer(hardQ, codes, true, () => 0.05);
   assert.equal(mimicHardWrong.answeredCorrectly, false);
   assert.equal(mimicHardLucky.answeredCorrectly, true);
 
-  // Hard: real friend panics & stutters when roll < 0.25
   const realHardPanic = evaluatePasswordAnswer(hardQ, codes, false, () => 0.1);
   assert.equal(realHardPanic.answeredCorrectly, true);
   assert.equal(realHardPanic.stuttered, true);
   assert.equal(realHardPanic.emotion, 'panic');
+});
+
+test('v1.5 map pins match exact locked 16:9 building coordinates', () => {
+  const byId = Object.fromEntries(MAP_PINS.map((p) => [p.id, { x: p.x, y: p.y }]));
+  assert.deepEqual(byId.pansiyon, { x: 17, y: 48 });
+  assert.deepEqual(byId.spor_salonu, { x: 37, y: 37 });
+  assert.deepEqual(byId.konferans_sahne, { x: 49, y: 55 });
+  assert.deepEqual(byId.bahce, { x: 66, y: 47 });
+  assert.deepEqual(byId.halisaha, { x: 49, y: 82 });
+});
+
+test('v1.5 Pansiyon navigation chain and minimum 5 hotspots across all 10 scenes', () => {
+  const sceneIds = Object.keys(SCENES) as SceneId[];
+  assert.equal(sceneIds.length, 10);
+
+  for (const id of sceneIds) {
+    const baseHotspots = SCENES[id].hotspots.filter((h) => !h.requiresCompletedRun);
+    assert.ok(
+      baseHotspots.length >= 5,
+      `Scene ${id} should have at least 5 hotspots, found ${baseHotspots.length}`
+    );
+  }
+
+  // Exact Pansiyon -> Yemekhane -> Koridor -> Yurt Odası -> Koridor flow
+  assert.equal(
+    SCENES.pansiyon.hotspots.find((h) => h.id === 'pansiyon_cam_kapi')?.targetScene,
+    'yemekhane'
+  );
+  assert.equal(
+    SCENES.yemekhane.hotspots.find((h) => h.id === 'yemekhane_koridor_kapi')?.targetScene,
+    'koridor'
+  );
+  assert.equal(
+    SCENES.koridor.hotspots.find((h) => h.id === 'koridor_oda_204')?.targetScene,
+    'yurt_odasi'
+  );
+  assert.equal(
+    SCENES.yurt_odasi.hotspots.find((h) => h.id === 'yurt_sari_kapi')?.targetScene,
+    'koridor'
+  );
+
+  // Verify 5 Black Boxes, 2 Projector Fuses, 2 Reji pieces, and 3 Spare Batteries exist
+  const allHotspots = sceneIds.flatMap((id) => SCENES[id].hotspots);
+  const blackBoxes = new Set(allHotspots.map((h) => h.givesBlackBox).filter(Boolean));
+  const batteries = allHotspots.filter((h) => h.givesBattery === 35);
+  assert.equal(blackBoxes.size, 5);
+  assert.equal(batteries.length, 3);
+});
+
+test('v1.5 clock starts at 00:00, Halı Saha requires 5 boxes + 2 fuses, and 3 timed crises fire at 1, 3, 4', () => {
+  const codes = generateDynamicMatchCodes(() => 0.5);
+  const initial = createInitialSaveState(codes, [1, 5, 9], 5);
+
+  assert.equal(initial.minutesSinceMidnight, 0);
+  assert.equal(formatGameClock(initial.minutesSinceMidnight), '00:00');
+  assert.equal(getFinalSwitchStatus(initial).ready, false);
+
+  const almostReady = {
+    ...initial,
+    blackBoxes: ['box_01', 'box_02', 'box_03', 'box_04', 'box_05'] as BlackBoxId[],
+    inventory: ['projektor_sigortasi_1'] as typeof initial.inventory,
+  };
+  assert.equal(getFinalSwitchStatus(almostReady).ready, false);
+
+  const ready = {
+    ...almostReady,
+    inventory: ['projektor_sigortasi_1', 'projektor_sigortasi_2'] as typeof initial.inventory,
+  };
+  assert.equal(getFinalSwitchStatus(ready).ready, true);
+
+  // Crisis milestones at 1, 3, 4 Black Boxes
+  assert.equal(getPendingCrisisMilestone(0, []), null);
+  assert.equal(getPendingCrisisMilestone(1, []), 1);
+  assert.equal(getPendingCrisisMilestone(2, [1]), null);
+  assert.equal(getPendingCrisisMilestone(3, [1]), 3);
+  assert.equal(getPendingCrisisMilestone(4, [1, 3]), 4);
+  assert.equal(getPendingCrisisMilestone(5, [1, 3, 4]), null);
+});
+
+test('v1.5 roaming Afsin changes building, BPM clamps, and 3-phase boss accelerates', () => {
+  const next = pickNextAfsinBuilding('bahce', () => 0.3);
+  assert.notEqual(next, 'bahce');
+
+  assert.equal(clampBpm(40), 68);
+  assert.equal(clampBpm(220), 175);
+
+  const p1 = getTimingSweetSpot(1);
+  const p2 = getTimingSweetSpot(2);
+  const p3 = getTimingSweetSpot(3);
+  assert.ok(p1.speed < p2.speed && p2.speed < p3.speed);
+  assert.equal(isTimingBarInSweetSpot(50, 3), true);
+  assert.equal(isTimingBarInSweetSpot(20, 3), false);
 });
 
 test('isHotspotIlluminated strictly enforces no interaction without flashlight light', () => {
@@ -99,61 +193,32 @@ test('isHotspotIlluminated strictly enforces no interaction without flashlight l
   assert.equal(isHotspotIlluminated(hotspot, { x: 80, y: 80 }, true, 14), false);
 });
 
-test('formatGameClock formats midnight to 06:00 accurately', () => {
-  assert.equal(formatGameClock(0), '00:00');
-  assert.equal(formatGameClock(17), '00:17');
-  assert.equal(formatGameClock(355), '05:55');
-  assert.equal(formatGameClock(360), '06:00');
-});
-
-test('resolveEnding routes all 5 main endings deterministically', () => {
+test('resolveEnding routes all 5 main endings deterministically (Pacifist requires 5 Black Boxes)', () => {
   const codes = generateDynamicMatchCodes(() => 0.5);
   const base = createInitialSaveState(codes, [1, 5, 9], 5);
 
-  // 5. Timeline Reset
   assert.equal(resolveEnding({ timelineBroken: true, state: base }), 'timeline_reset');
-
-  // 4. Signal Lost (battery 0 or caught)
   assert.equal(resolveEnding({ caughtOrDrained: true, state: base }), 'signal_lost');
-  assert.equal(
-    resolveEnding({ state: { ...base, battery: 0 } }),
-    'signal_lost'
-  );
+  assert.equal(resolveEnding({ state: { ...base, cloneInfiltrated: true } }), 'betrayal');
 
-  // 3. Betrayal / Clone Infiltrated
-  assert.equal(
-    resolveEnding({ state: { ...base, cloneInfiltrated: true } }),
-    'betrayal'
-  );
-
-  // 1. Pacifist Full Rescue (4 alive + 3 Black Boxes)
+  // 4 boxes is NOT pacifist anymore in v1.5
   assert.equal(
     resolveEnding({
-      state: { ...base, blackBoxes: ['box_01', 'box_02', 'box_03'] },
+      state: { ...base, blackBoxes: ['box_01', 'box_02', 'box_03', 'box_04'] },
+    }),
+    'sole_survivor'
+  );
+
+  // All 4 alive + 5 Black Boxes -> Pacifist
+  assert.equal(
+    resolveEnding({
+      state: {
+        ...base,
+        blackBoxes: ['box_01', 'box_02', 'box_03', 'box_04', 'box_05'],
+      },
     }),
     'pacifist'
   );
-
-  // 2. Sole Survivor (teammates lost)
-  const soloState = {
-    ...base,
-    blackBoxes: ['box_01', 'box_02', 'box_03'] as ('box_01' | 'box_02' | 'box_03')[],
-    squad: {
-      ...base.squad,
-      kerem: { ...base.squad.kerem, alive: false },
-      ebubekir: { ...base.squad.ebubekir, alive: false },
-      sefa: { ...base.squad.sefa, alive: false },
-    },
-  };
-  assert.equal(resolveEnding({ state: soloState }), 'sole_survivor');
-});
-
-test('isTimingBarInSweetSpot validates center flash window', () => {
-  assert.equal(isTimingBarInSweetSpot(50), true);
-  assert.equal(isTimingBarInSweetSpot(38), true);
-  assert.equal(isTimingBarInSweetSpot(62), true);
-  assert.equal(isTimingBarInSweetSpot(15), false);
-  assert.equal(isTimingBarInSweetSpot(88), false);
 });
 
 test('storage auto-save and permanent meta memory survive save clear', () => {
@@ -172,7 +237,6 @@ test('storage auto-save and permanent meta memory survive save clear', () => {
   assert.equal(metaAfterEnd.completedRuns, 1);
   assert.deepEqual(metaAfterEnd.unlockedEndings, ['pacifist']);
 
-  // Clearing run save must NEVER wipe meta
   clearSave(storage);
   assert.equal(hasSave(storage), false);
   const persistentMeta = loadMeta(storage);

@@ -24,6 +24,7 @@ export type SceneId =
   | 'pansiyon'
   | 'koridor'
   | 'yemekhane'
+  | 'yurt_odasi'
   | 'konferans_sahne'
   | 'konferans_koltuklar'
   | 'halisaha';
@@ -44,9 +45,14 @@ export type EndingId =
   | 'signal_lost'
   | 'timeline_reset';
 
-export type ItemId = 'nobetci_anahtari' | 'projektor_sigortasi';
+export type ItemId =
+  | 'nobetci_anahtari'
+  | 'projektor_sigortasi_1'
+  | 'projektor_sigortasi_2'
+  | 'reji_parca_1'
+  | 'reji_parca_2';
 
-export type BlackBoxId = 'box_01' | 'box_02' | 'box_03';
+export type BlackBoxId = 'box_01' | 'box_02' | 'box_03' | 'box_04' | 'box_05';
 
 export interface DynamicMatchCodes {
   takimKodu: string;
@@ -109,14 +115,16 @@ export interface Hotspot {
   id: string;
   label: string;
   actionTag: '[İNCELE]' | '[AL]' | '[GİR]' | '[TAK]' | '[AÇ]';
-  x: number; // percentage 0..100
-  y: number; // percentage 0..100
+  x: number; // percentage 0..100 inside 16:9 frame
+  y: number; // percentage 0..100 inside 16:9 frame
   radius: number; // percentage hit radius
   targetScene?: SceneId;
   requiresItem?: ItemId;
   lockedMessage?: string;
   givesItem?: ItemId;
   givesBlackBox?: BlackBoxId;
+  givesBattery?: number; // e.g. 35 for spare battery
+  bpmDelta?: number; // pulse impact on interaction
   setsFlag?: string;
   hideIfFlag?: string;
   requiresFlag?: string;
@@ -144,14 +152,15 @@ export interface MapPinDefinition {
   id: MapPinId;
   label: string;
   shortCode: string;
-  x: number; // %
-  y: number; // %
+  x: number; // % inside 16:9 map
+  y: number; // % inside 16:9 map
   entryScene?: SceneId;
   isLockedBuilding?: boolean;
   lockedWarning?: string;
 }
 
 export interface RadioCrisisState {
+  crisisIndex: number; // 1, 2, or 3
   callerId: SquadMemberId;
   isMimic: boolean;
   claimedLocation: string;
@@ -162,18 +171,20 @@ export interface RadioCrisisState {
   passwordReplyEmotion: EmotionMode;
   openingMessage: string;
   openingEmotion: EmotionMode;
+  durationSec: number; // 12 seconds countdown
 }
 
 export interface AfsinEncounterState {
   type: 'darkness' | 'timing';
-  context: 'corridor' | 'konferans' | 'halisaha' | 'ambush';
+  context: 'corridor' | 'konferans' | 'halisaha' | 'roaming' | 'ambush';
+  totalPhases: number; // 3 for Halı Saha boss finale, 1 otherwise
   startedAt: number;
 }
 
 export interface SaveState {
   version: number;
   chapter: 1 | 2 | 3 | 4;
-  minutesSinceMidnight: number; // 0 = 00:00, 360 = 06:00
+  minutesSinceMidnight: number; // Starts at 0 (00:00)
   battery: number; // 0..100
   currentView: ViewMode;
   currentScene: SceneId;
@@ -191,6 +202,8 @@ export interface SaveState {
   squad: Record<SquadMemberId, SquadMemberState>;
   visitedScenes: SceneId[];
   radioCrisesResolved: number;
+  triggeredCrisisMilestones: number[]; // tracks 1, 3, 4 Black Box crisis triggers
+  afsinLocation: MapPinId;
   encountersSurvived: number;
 }
 

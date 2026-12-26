@@ -17,99 +17,98 @@ export const CampusMap: React.FC<CampusMapProps> = ({ state, onSelectPin }) => {
 
   return (
     <div
-      className="relative w-full h-full bg-zinc-950 overflow-hidden"
+      className="relative w-full h-full bg-black flex items-center justify-center overflow-hidden"
       data-testid="campus-map"
     >
-      {/* Tactical campus blueprint image */}
-      <AssetVisual
-        src="/kampus_harita.jpg"
-        alt="DBFL Kampüs Taktik Haritası"
-        variant="map"
-        className="w-full h-full object-cover opacity-90"
-      />
+      {/* Strict 16:9 locked container so pin coordinates NEVER drift across phone aspect ratios */}
+      <div className="aspect-video max-h-full max-w-full w-full relative overflow-hidden bg-zinc-950">
+        <AssetVisual
+          src="/kampus_harita.jpg"
+          alt="DBFL Kampüs Taktik Haritası"
+          variant="map"
+          className="w-full h-full object-fill opacity-95"
+        />
 
-      <div className="absolute inset-0 bg-black/28 pointer-events-none" />
-      <div className="absolute inset-0 vhs-scanlines pointer-events-none opacity-45" />
+        <div className="absolute inset-0 bg-black/22 pointer-events-none" />
+        <div className="absolute inset-0 vhs-scanlines pointer-events-none opacity-40" />
 
-      {/* Tactical map title watermark (top-right under top bar) */}
-      <div className="absolute top-13 right-4 z-10 text-right pointer-events-none">
-        <p className="font-mono-tech text-[10px] sm:text-xs text-amber-400/90 tracking-widest">
-          GPS TAKTİK HARİTA · 26.12.2026
-        </p>
-        <p className="font-display text-lg sm:text-xl font-bold text-zinc-100 tracking-wide">
-          BİR KONUM SEÇİN
-        </p>
-      </div>
+        {/* Subtle map header inside 16:9 canvas */}
+        <div className="absolute top-2.5 right-3 z-10 text-right pointer-events-none">
+          <p className="font-mono-tech text-[9px] sm:text-[11px] text-amber-400/90 tracking-widest">
+            GPS TAKTİK HARİTA · 26.12.2026
+          </p>
+          <p className="font-display text-sm sm:text-lg font-bold text-zinc-100 tracking-wide leading-tight">
+            BİR KONUM SEÇİN
+          </p>
+        </div>
 
-      {/* Interactive Glowing Campus Pins */}
-      {MAP_PINS.map((pin) => {
-        const membersHere = squadMembers.filter(
-          (m) => m.alive && m.locationPin === pin.id
-        );
-        const isCurrentPin = state.squad.osman.locationPin === pin.id;
+        {/* Interactive Glowing Campus Pins locked to exact percentages */}
+        {MAP_PINS.map((pin) => {
+          const membersHere = squadMembers.filter(
+            (m) => m.alive && m.locationPin === pin.id
+          );
+          const isCurrentPin = state.squad.osman.locationPin === pin.id;
 
-        return (
-          <div
-            key={pin.id}
-            style={{ left: `${pin.x}%`, top: `${pin.y}%` }}
-            className="absolute -translate-x-1/2 -translate-y-1/2 z-20"
-          >
-            <button
-              type="button"
-              onClick={() => {
-                audioEngine.unlock();
-                if (pin.isLockedBuilding) {
-                  audioEngine.playLockedDoor();
-                } else {
-                  audioEngine.playClick();
-                }
-                onSelectPin(pin);
-              }}
-              aria-label={pin.label}
-              className="group relative flex flex-col items-center cursor-pointer focus-visible:outline-none"
+          return (
+            <div
+              key={pin.id}
+              style={{ left: `${pin.x}%`, top: `${pin.y}%` }}
+              className="absolute -translate-x-1/2 -translate-y-1/2 z-20"
             >
-              {/* Glowing beacon ring */}
-              <span
-                className={`relative flex items-center justify-center w-9 h-9 sm:w-11 sm:h-11 rounded-full border-2 transition-transform group-hover:scale-110 ${
-                  pin.isLockedBuilding
-                    ? 'bg-red-950/85 border-red-500/80 text-red-300 shadow-[0_0_16px_rgba(239,68,68,0.45)]'
-                    : isCurrentPin
-                      ? 'bg-amber-500/25 border-amber-400 text-amber-200 shadow-[0_0_20px_rgba(245,158,11,0.65)]'
-                      : 'bg-zinc-950/85 border-zinc-300/80 text-zinc-100 shadow-[0_0_16px_rgba(255,255,255,0.28)]'
-                }`}
+              <button
+                type="button"
+                onClick={() => {
+                  audioEngine.unlock();
+                  if (pin.isLockedBuilding) {
+                    audioEngine.playLockedDoor();
+                  } else {
+                    audioEngine.playClick();
+                  }
+                  onSelectPin(pin);
+                }}
+                aria-label={pin.label}
+                className="group relative flex flex-col items-center cursor-pointer focus-visible:outline-none"
               >
-                {pin.isLockedBuilding ? (
-                  <Lock className="w-4 h-4" />
-                ) : isCurrentPin ? (
-                  <Navigation className="w-4 h-4 fill-current" />
-                ) : (
-                  <MapPin className="w-4 h-4" />
+                <span
+                  className={`relative flex items-center justify-center w-8 h-8 sm:w-10 sm:h-10 rounded-full border-2 transition-transform group-hover:scale-110 ${
+                    pin.isLockedBuilding
+                      ? 'bg-red-950/90 border-red-500/85 text-red-300 shadow-[0_0_16px_rgba(239,68,68,0.5)]'
+                      : isCurrentPin
+                        ? 'bg-amber-500/25 border-amber-400 text-amber-200 shadow-[0_0_18px_rgba(245,158,11,0.65)]'
+                        : 'bg-zinc-950/90 border-zinc-200/85 text-zinc-100 shadow-[0_0_14px_rgba(255,255,255,0.28)]'
+                  }`}
+                >
+                  {pin.isLockedBuilding ? (
+                    <Lock className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                  ) : isCurrentPin ? (
+                    <Navigation className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-current" />
+                  ) : (
+                    <MapPin className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                  )}
+                </span>
+
+                <span className="mt-0.5 px-1.5 py-0.5 bg-zinc-950/92 border border-zinc-700/90 text-[9px] sm:text-[11px] font-mono-tech font-semibold text-zinc-100 whitespace-nowrap shadow-[0_4px_12px_rgba(0,0,0,0.85)]">
+                  {pin.label}
+                </span>
+
+                {membersHere.length > 0 && (
+                  <div className="mt-0.5 flex items-center gap-0.5">
+                    {membersHere.map((m) => (
+                      <span
+                        key={m.id}
+                        title={`GPS: ${m.name}`}
+                        className="px-1 bg-emerald-950/95 border border-emerald-500/80 text-[8px] sm:text-[9px] font-mono-tech text-emerald-300 whitespace-nowrap"
+                      >
+                        {m.name.slice(0, 3).toUpperCase()}
+                      </span>
+                    ))}
+                  </div>
                 )}
-              </span>
-
-              {/* Location label */}
-              <span className="mt-1 px-2 py-0.5 bg-zinc-950/92 border border-zinc-700/90 text-[10px] sm:text-xs font-mono-tech font-semibold text-zinc-100 whitespace-nowrap shadow-[0_4px_12px_rgba(0,0,0,0.85)]">
-                {pin.label}
-              </span>
-
-              {/* Live Squad GPS Dots */}
-              {membersHere.length > 0 && (
-                <div className="mt-1 flex items-center gap-1">
-                  {membersHere.map((m) => (
-                    <span
-                      key={m.id}
-                      title={`GPS: ${m.name}`}
-                      className="px-1.5 py-0.2 bg-emerald-950/95 border border-emerald-500/80 text-[9px] font-mono-tech text-emerald-300 whitespace-nowrap"
-                    >
-                      {m.name.slice(0, 3).toUpperCase()}
-                    </span>
-                  ))}
-                </div>
-              )}
-            </button>
-          </div>
-        );
-      })}
+              </button>
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 };
