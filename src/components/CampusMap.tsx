@@ -1,5 +1,5 @@
 import React from 'react';
-import { Lock, MapPin, Navigation } from 'lucide-react';
+import { Lock, MapPin, Navigation, Users } from 'lucide-react';
 import { MAP_PINS } from '../data/storyData';
 import type { MapPinDefinition, SaveState, SquadMemberId } from '../types/game';
 import { AssetVisual } from './AssetVisual';
@@ -8,12 +8,19 @@ import { audioEngine } from '../utils/audioEngine';
 interface CampusMapProps {
   state: SaveState;
   onSelectPin: (pin: MapPinDefinition) => void;
+  onToggleSplitSquad?: () => void;
 }
 
-export const CampusMap: React.FC<CampusMapProps> = ({ state, onSelectPin }) => {
+export const CampusMap: React.FC<CampusMapProps> = ({
+  state,
+  onSelectPin,
+  onToggleSplitSquad,
+}) => {
   const squadMembers = (['osman', 'kerem', 'ebubekir', 'sefa'] as SquadMemberId[]).map(
     (id) => state.squad[id]
   );
+  const aliveCompanions = squadMembers.filter((m) => m.id !== 'osman' && m.alive);
+  const isCurrentlySplit = state.splitDecision === 'split';
 
   return (
     <div
@@ -41,6 +48,27 @@ export const CampusMap: React.FC<CampusMapProps> = ({ state, onSelectPin }) => {
             BİR KONUM SEÇİN
           </p>
         </div>
+
+        {/* Manual Tactical Squad Split / Regroup Control */}
+        {onToggleSplitSquad && aliveCompanions.length > 0 && !state.activeRescue && (
+          <button
+            type="button"
+            data-testid="map-split-toggle"
+            onClick={() => {
+              audioEngine.unlock();
+              audioEngine.playClick();
+              onToggleSplitSquad();
+            }}
+            className={`absolute top-2.5 left-3 z-20 px-2.5 py-1 border font-mono-tech text-[10px] sm:text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors shadow-[0_4px_14px_rgba(0,0,0,0.85)] ${
+              isCurrentlySplit
+                ? 'bg-emerald-950/92 hover:bg-emerald-900 border-emerald-500/80 text-emerald-100'
+                : 'bg-zinc-950/92 hover:bg-zinc-900 border-amber-500/75 text-amber-200'
+            }`}
+          >
+            <Users className="w-3.5 h-3.5 shrink-0" />
+            <span>{isCurrentlySplit ? 'EKİBİ BİRLEŞTİR' : 'EKİBİ AYIR (2-2)'}</span>
+          </button>
+        )}
 
         {/* Active Rescue Alert Banner on Map */}
         {state.activeRescue && (

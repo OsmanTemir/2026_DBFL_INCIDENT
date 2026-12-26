@@ -130,6 +130,17 @@ export function loadSave(storage?: KeyValueStorage): SaveState | null {
 
     return {
       ...parsed,
+      ammo:
+        typeof parsed.ammo === 'number'
+          ? Math.max(0, Math.min(2, Math.floor(parsed.ammo)))
+          : 2,
+      funValue:
+        typeof parsed.funValue === 'number' &&
+        parsed.funValue >= 1 &&
+        parsed.funValue <= 100
+          ? Math.floor(parsed.funValue)
+          : 42,
+      paranoiaMode: Boolean(parsed.paranoiaMode),
       squad: hydratedSquad,
       triggeredCrisisMilestones: Array.isArray(parsed.triggeredCrisisMilestones)
         ? parsed.triggeredCrisisMilestones

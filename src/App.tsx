@@ -6,9 +6,27 @@ import {
   SCENES,
   SPLIT_DECISION_LINES,
 } from './data/storyData';
+import {
+  buildCalmHumanMoment,
+  buildPingSearchingReplies,
+  buildSameRoomBanter,
+  CONFRONTATION_FORGIVE_LINES,
+  getFunValueSecretLine,
+  LOCKED_DOOR_LINES,
+  PICKUP_BATTERY_LINES,
+  PICKUP_BLACKBOX_LINES,
+  PICKUP_FUSE_LINES,
+  PING_DANGER_REPLIES,
+  PING_DEAD_GLITCH_WHISPERS,
+  PING_MIMIC_FIXED_REPLIES,
+  PING_SAFE_REPLIES,
+  PING_SAME_ROOM_REPLIES,
+} from './data/confrontationData';
 import type {
   ActiveRescueMission,
   AfsinEncounterState,
+  ConfrontationState,
+  ConfrontationTargetId,
   DialogueSession,
   DynamicMatchCodes,
   EndingId,
@@ -17,6 +35,7 @@ import type {
   MapPinDefinition,
   MetaState,
   PasswordQuestion,
+  PingToast,
   RadioCrisisState,
   SaveState,
   SceneId,
@@ -26,6 +45,7 @@ import type {
 } from './types/game';
 import {
   adjustTrust,
+  canConfrontMember,
   clampBpm,
   computeEmfLevel,
   createInitialSaveState,
@@ -41,8 +61,10 @@ import {
   pickNextAfsinBuilding,
   resolveCompanionRescue,
   resolveEnding,
+  resolvePingOutcome,
   resolveSuspiciousDoorScout,
   selectThreeHiddenPasswords,
+  tickLiveBpm,
 } from './game/engine';
 import {
   clearSave,
@@ -67,6 +89,7 @@ import { TimelineCodeModal } from './components/TimelineCodeModal';
 import { SuspiciousDoorModal } from './components/SuspiciousDoorModal';
 import { WirePuzzleModal } from './components/WirePuzzleModal';
 import { FlatlineBannerOverlay } from './components/FlatlineBannerOverlay';
+import { ConfrontationOverlay } from './components/ConfrontationOverlay';
 import { EndingScreen } from './components/EndingScreen';
 import { ArchiveModal, PauseModal } from './components/ArchiveAndPauseModals';
 import { RotateDeviceGuard } from './components/RotateDeviceGuard';
@@ -98,12 +121,40 @@ export default function App() {
     null
   );
   const [terminalOpen, setTerminalOpen] = useState(false);
+  const [confrontation, setConfrontation] = useState<ConfrontationState | null>(null);
+  const [pingCooldownSec, setPingCooldownSec] = useState(0);
+  const [pingToast, setPingToast] = useState<PingToast | null>(null);
   const [activeEnding, setActiveEnding] = useState<EndingId | null>(null);
   const [endingSnapshot, setEndingSnapshot] = useState<SaveState | null>(null);
   const [hallucinationText, setHallucinationText] = useState<string | null>(null);
 
   const lastRoamingCheckRef = useRef<number>(0);
   const flatlineTimersRef = useRef<number[]>([]);
+  const appTimersRef = useRef<number[]>([]);
+
+  const scheduleAppTimer = useCallback((fn: () => void, ms: number): number => {
+    const id = window.setTimeout(() => {
+      appTimersRef.current = appTimersRef.current.filter((t) => t !== id);
+      fn();
+    }, ms);
+    appTimersRef.current.push(id);
+    return id;
+  }, []);
+
+  const clearAllAppTimers = useCallback(() => {
+    appTimersRef.current.forEach((id) => window.clearTimeout(id));
+    appTimersRef.current = [];
+  }, []);
+
+  // Cleanup every timer on unmount
+  useEffect(() => {
+    return () => {
+      flatlineTimersRef.current.forEach((id) => window.clearTimeout(id));
+      flatlineTimersRef.current = [];
+      appTimersRef.current.forEach((id) => window.clearTimeout(id));
+      appTimersRef.current = [];
+    };
+  }, []);
 
   // Sync game state machine to body[data-state]
   useEffect(() => {
@@ -128,6 +179,7 @@ export default function App() {
   const triggerEnding = useCallback(
     (endingId: EndingId, snapshot: SaveState) => {
       clearFlatlineTimers();
+      clearAllAppTimers();
       const updatedMeta = recordEndingUnlocked(endingId);
       setMeta(updatedMeta);
       clearSave();
@@ -138,13 +190,16 @@ export default function App() {
       setSuspiciousDoor(null);
       setWirePuzzleOpen(false);
       setFlatlineEvent(null);
+      setConfrontation(null);
+      setPingToast(null);
+      setPingCooldownSec(0);
       setTerminalOpen(false);
       setHallucinationText(null);
       setEndingSnapshot(snapshot);
       setActiveEnding(endingId);
       setScreen('gameover');
     },
-    [clearFlatlineTimers]
+    [clearFlatlineTimers, clearAllAppTimers]
   );
 
   /**
@@ -218,6 +273,7 @@ export default function App() {
 
   const startNewRun = useCallback(() => {
     clearFlatlineTimers();
+    clearAllAppTimers();
     const codes = generateDynamicMatchCodes();
     const offeredPasswords = selectThreeHiddenPasswords();
     clearSave();
@@ -228,15 +284,19 @@ export default function App() {
     setSuspiciousDoor(null);
     setWirePuzzleOpen(false);
     setFlatlineEvent(null);
+    setConfrontation(null);
+    setPingToast(null);
+    setPingCooldownSec(0);
     setTerminalOpen(false);
     setHallucinationText(null);
     setActiveEnding(null);
     setEndingSnapshot(null);
     setPendingSetup({ codes, offeredPasswords });
     setScreen('intro');
-  }, [clearFlatlineTimers]);
+  }, [clearFlatlineTimers, clearAllAppTimers]);
 
   const continueSavedRun = useCallback(() => {
+    clearAllAppTimers();
     const loaded = loadSave();
     if (!loaded) {
       startNewRun();
@@ -249,9 +309,12 @@ export default function App() {
     setSuspiciousDoor(null);
     setWirePuzzleOpen(false);
     setFlatlineEvent(null);
+    setConfrontation(null);
+    setPingToast(null);
+    setPingCooldownSec(0);
     setTerminalOpen(false);
     setScreen('playing');
-  }, [startNewRun]);
+  }, [startNewRun, clearAllAppTimers]);
 
   // ?autostart=1 support for direct verification (optional &boss=1 jumps straight to Halı Saha Boss)
   const autostartHandledRef = useRef(false);
@@ -291,6 +354,44 @@ export default function App() {
         });
       }
 
+      const confrontParam = params.get('confront');
+      if (
+        confrontParam === 'kerem' ||
+        confrontParam === 'ebubekir' ||
+        confrontParam === 'sefa'
+      ) {
+        const isMimicParam = params.get('mimic') === '1';
+        initial = {
+          ...initial,
+          currentView: 'scene',
+          currentScene: 'koridor',
+          cloneInfiltrated: isMimicParam,
+          infiltratorId: isMimicParam ? confrontParam : null,
+          squad: {
+            ...initial.squad,
+            osman: {
+              ...initial.squad.osman,
+              locationLabel: SCENES.koridor.title,
+              locationPin: 'pansiyon',
+              locationScene: 'koridor',
+            },
+            [confrontParam]: {
+              ...initial.squad[confrontParam],
+              alive: true,
+              locationLabel: SCENES.koridor.title,
+              locationPin: 'pansiyon',
+              locationScene: 'koridor',
+            },
+          },
+        };
+        setConfrontation({
+          targetId: confrontParam,
+          isMimic: isMimicParam,
+          sceneImage: SCENES.koridor.image,
+          sceneTitle: SCENES.koridor.title,
+        });
+      }
+
       writeSave(initial);
       setSavedGameExists(true);
       setState(initial);
@@ -298,7 +399,7 @@ export default function App() {
     }
   }, []);
 
-  // Escape / P pause shortcut
+  // Escape / P pause shortcut (blocked during confrontation & critical overlays)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' || e.key === 'p' || e.key === 'P') {
@@ -308,7 +409,8 @@ export default function App() {
           !radioCrisis &&
           !terminalOpen &&
           !suspiciousDoor &&
-          !wirePuzzleOpen
+          !wirePuzzleOpen &&
+          !confrontation
         ) {
           setScreen('paused');
         } else if (screen === 'paused') {
@@ -318,11 +420,107 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [screen, encounter, radioCrisis, terminalOpen, suspiciousDoor, wirePuzzleOpen]);
+  }, [
+    screen,
+    encounter,
+    radioCrisis,
+    terminalOpen,
+    suspiciousDoor,
+    wirePuzzleOpen,
+    confrontation,
+  ]);
 
-  // Dinamik Gezen Afşin: her 28 saniyede bir haritada gizlice bina değiştirir
+  // [PING] 18 saniye bekleme geri sayımı
   useEffect(() => {
-    if (screen !== 'playing' || !state || encounter) return;
+    if (pingCooldownSec <= 0 || screen !== 'playing' || Boolean(confrontation)) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setPingCooldownSec((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [pingCooldownSec > 0, screen, Boolean(confrontation)]);
+
+  // Saniyelik Canlı Nabız (±1 veya ±2 BPM her 1000ms) — yüzleşme/ölüm sırasında duraklatılır
+  useEffect(() => {
+    if (
+      screen !== 'playing' ||
+      !state ||
+      Boolean(encounter) ||
+      Boolean(confrontation) ||
+      Boolean(flatlineEvent)
+    ) {
+      return;
+    }
+    const interval = window.setInterval(() => {
+      setState((prev) => {
+        if (!prev) return prev;
+        const nextSquad = { ...prev.squad };
+        (['osman', 'kerem', 'ebubekir', 'sefa'] as SquadMemberId[]).forEach((id) => {
+          const m = nextSquad[id];
+          if (!m.alive) return;
+          const afsinSamePin = m.locationPin === prev.afsinLocation;
+          const baseline =
+            prev.activeRescue?.targetMemberId === id
+              ? 142
+              : afsinSamePin
+                ? 112
+                : m.id === 'osman' && !prev.flashlightOn
+                  ? 124
+                  : 76;
+          nextSquad[id] = {
+            ...m,
+            bpm: tickLiveBpm(m.bpm, baseline),
+          };
+        });
+        return { ...prev, squad: nextSquad };
+      });
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, [screen, Boolean(state), Boolean(encounter), Boolean(confrontation), Boolean(flatlineEvent)]);
+
+  // Yavaş ve Doğal Zaman Akışı (~19 saniye = oyunun 1 dakikası, yüzleşme/duraklamada durur)
+  useEffect(() => {
+    if (
+      screen !== 'playing' ||
+      !state ||
+      Boolean(encounter) ||
+      Boolean(confrontation) ||
+      Boolean(radioCrisis) ||
+      Boolean(flatlineEvent) ||
+      wirePuzzleOpen ||
+      terminalOpen
+    ) {
+      return;
+    }
+    const interval = window.setInterval(() => {
+      setState((prev) => {
+        if (!prev) return prev;
+        const nextMin = Math.min(355, prev.minutesSinceMidnight + 1);
+        const updated: SaveState = {
+          ...prev,
+          minutesSinceMidnight: nextMin,
+          chapter: deriveChapter(prev.blackBoxes.length, nextMin),
+        };
+        writeSave(updated);
+        return updated;
+      });
+    }, 19000);
+    return () => window.clearInterval(interval);
+  }, [
+    screen,
+    Boolean(state),
+    Boolean(encounter),
+    Boolean(confrontation),
+    Boolean(radioCrisis),
+    Boolean(flatlineEvent),
+    wirePuzzleOpen,
+    terminalOpen,
+  ]);
+
+  // Dinamik Gezen Afşin: her 28 saniyede bir haritada gizlice bina değiştirir (yüzleşmede durur)
+  useEffect(() => {
+    if (screen !== 'playing' || !state || encounter || confrontation) return;
     const interval = window.setInterval(() => {
       setState((prev) => {
         if (!prev) return prev;
@@ -333,7 +531,7 @@ export default function App() {
       });
     }, 28000);
     return () => window.clearInterval(interval);
-  }, [screen, Boolean(state), Boolean(encounter)]);
+  }, [screen, Boolean(state), Boolean(encounter), Boolean(confrontation)]);
 
   // Afşin Aynı Binada Belirtileri: nefes cızırtısı + Kerem yanındaysa EMF cızırtı uyarısı
   const afsinInCurrentBuilding = Boolean(
@@ -348,7 +546,8 @@ export default function App() {
       !state ||
       encounter ||
       radioCrisis ||
-      flatlineEvent
+      flatlineEvent ||
+      confrontation
     ) {
       return;
     }
@@ -376,15 +575,17 @@ export default function App() {
     encounter,
     radioCrisis,
     flatlineEvent,
+    confrontation,
   ]);
 
-  // 50 Saniyelik Canlı Kurtarma Koşusu Geri Sayımı (Map, Scene ve Kablo Bulmacasında işler!)
+  // 50 Saniyelik Canlı Kurtarma Koşusu Geri Sayımı (yüzleşmede duraklatılır)
   useEffect(() => {
     if (
       screen !== 'playing' ||
       !state?.activeRescue ||
       encounter ||
-      flatlineEvent
+      flatlineEvent ||
+      confrontation
     ) {
       return;
     }
@@ -454,10 +655,11 @@ export default function App() {
     Boolean(state?.activeRescue),
     encounter,
     flatlineEvent,
+    confrontation,
     triggerLiveFlatlineDeath,
   ]);
 
-  // Pil Kıtlığı & Aktif Nabız
+  // Pil Kıtlığı & Aktif Nabız (yüzleşmede duraklatılır)
   useEffect(() => {
     if (
       screen !== 'playing' ||
@@ -468,6 +670,7 @@ export default function App() {
       Boolean(encounter) ||
       Boolean(suspiciousDoor) ||
       Boolean(flatlineEvent) ||
+      Boolean(confrontation) ||
       wirePuzzleOpen ||
       terminalOpen
     ) {
@@ -538,6 +741,7 @@ export default function App() {
     encounter,
     suspiciousDoor,
     flatlineEvent,
+    confrontation,
     wirePuzzleOpen,
     terminalOpen,
     triggerEnding,
@@ -576,7 +780,7 @@ export default function App() {
     [pendingSetup]
   );
 
-  // Tek Kriz Kuyruğu: Aktif kurtarma, kriz, karşılaşma veya ölüm anı varken ASLA yeni kriz açma!
+  // Tek Kriz Kuyruğu: Aktif kurtarma, kriz, karşılaşma, yüzleşme veya ölüm anı varken ASLA yeni kriz açma!
   const maybeTriggerMilestoneCrisis = useCallback(
     (nextState: SaveState): boolean => {
       if (
@@ -585,6 +789,7 @@ export default function App() {
         suspiciousDoor ||
         wirePuzzleOpen ||
         flatlineEvent ||
+        confrontation ||
         nextState.activeRescue
       ) {
         return false;
@@ -665,15 +870,40 @@ export default function App() {
       suspiciousDoor,
       wirePuzzleOpen,
       flatlineEvent,
+      confrontation,
       commitState,
     ]
   );
 
-  // Natural Clock Progression (+6 dk travel, +4 dk clue/event)
+  // Yavaş zaman akışı artık arka plan saatiyle doğal ilerler; etkileşimler nabız ve durumu günceller
+  const triggerSplitDebateIfUndecided = useCallback((base: SaveState) => {
+    if (base.splitDecision !== 'undecided' || base.activeRescue) return false;
+    scheduleAppTimer(() => {
+      setDialogue({
+        lines: filterDialogueByRoom(SPLIT_DECISION_LINES, base),
+        currentIndex: 0,
+        choices: [
+          {
+            id: 'choose_together',
+            label: 'BİRLİKTE KALALIM',
+            sublabel: 'Tüm roller aktif — ama fener pili daha hızlı tükenir',
+          },
+          {
+            id: 'choose_split',
+            label: '2-2 BÖLÜNELİM',
+            sublabel: 'Pil tasarrufu — ama ayrılanların rol gücü kapanır',
+            danger: true,
+          },
+        ],
+        onChoiceAction: 'split_decision',
+      });
+    }, 280);
+    return true;
+  }, [scheduleAppTimer]);
+
   const advanceClockAndPulse = useCallback(
-    (base: SaveState, minutesDelta: number, bpmDelta = 0): SaveState => {
-      const nextMinutes = Math.min(355, base.minutesSinceMidnight + minutesDelta);
-      const nextChapter = deriveChapter(base.blackBoxes.length, nextMinutes);
+    (base: SaveState, _minutesDelta: number, bpmDelta = 0): SaveState => {
+      const nextChapter = deriveChapter(base.blackBoxes.length, base.minutesSinceMidnight);
 
       const nextSquad = { ...base.squad };
       nextSquad.osman = {
@@ -691,44 +921,17 @@ export default function App() {
 
       const updated: SaveState = {
         ...base,
-        minutesSinceMidnight: nextMinutes,
         chapter: nextChapter,
         squad: nextSquad,
       };
 
-      // Chapter 2 Split Decision after visiting 2+ scenes (only if no active rescue/crisis)
       if (
-        updated.splitDecision === 'undecided' &&
-        updated.visitedScenes.length >= 2 &&
-        !updated.activeRescue
-      ) {
-        window.setTimeout(() => {
-          setDialogue({
-            lines: SPLIT_DECISION_LINES,
-            currentIndex: 0,
-            choices: [
-              {
-                id: 'choose_together',
-                label: 'BİRLİKTE KALALIM',
-                sublabel: 'Tüm roller aktif — ama fener pili daha hızlı tükenir',
-              },
-              {
-                id: 'choose_split',
-                label: '2-2 BÖLÜNELİM',
-                sublabel: 'Pil tasarrufu — ama ayrılanların rol gücü kapanır',
-                danger: true,
-              },
-            ],
-            onChoiceAction: 'split_decision',
-          });
-        }, 260);
-      } else if (
         updated.blackBoxes.length >= 4 &&
         !updated.flags.seen_ch4_breakdown &&
         !updated.activeRescue
       ) {
         updated.flags = { ...updated.flags, seen_ch4_breakdown: true };
-        window.setTimeout(() => {
+        scheduleAppTimer(() => {
           setDialogue({
             lines: filterDialogueByRoom(CHAPTER_4_BREAKDOWN_LINES, updated),
             currentIndex: 0,
@@ -738,7 +941,7 @@ export default function App() {
 
       return updated;
     },
-    []
+    [scheduleAppTimer]
   );
 
   // Enter a scene (+6 dk natural region transition) and keep companions in sync
@@ -793,10 +996,23 @@ export default function App() {
           squad: updatedSquad,
         };
 
-        return advanceClockAndPulse(moved, 6, afsinHere ? 10 : 0);
+        // Undertale-style funValue rare anomaly check on room entry
+        const funSecret = getFunValueSecretLine(prev.funValue, sceneId, prev.flags);
+        if (funSecret && !prev.activeRescue) {
+          moved.flags = { ...prev.flags, [funSecret.flagKey]: true };
+          scheduleAppTimer(() => {
+            audioEngine.playStaticGlitch();
+            setDialogue({
+              lines: [funSecret.line],
+              currentIndex: 0,
+            });
+          }, 420);
+        }
+
+        return advanceClockAndPulse(moved, 0, afsinHere ? 10 : 0);
       });
     },
-    [advanceClockAndPulse, commitState]
+    [advanceClockAndPulse, commitState, scheduleAppTimer]
   );
 
   // Higher chance of /afsin_uzak.png sighting while sweeping flashlight inside Afşin's current building
@@ -809,6 +1025,7 @@ export default function App() {
       suspiciousDoor ||
       wirePuzzleOpen ||
       flatlineEvent ||
+      confrontation ||
       terminalOpen ||
       screen !== 'playing'
     ) {
@@ -851,6 +1068,7 @@ export default function App() {
     suspiciousDoor,
     wirePuzzleOpen,
     flatlineEvent,
+    confrontation,
     terminalOpen,
     screen,
     commitState,
@@ -1034,20 +1252,50 @@ export default function App() {
     (hotspot: Hotspot) => {
       if (!state) return;
 
-      // Locked side doors raise pulse & play rattle sound
+      // Locked side doors raise pulse, randomize copy & can naturally trigger first-obstacle split debate
       if (hotspot.isLockedSideDoor) {
         audioEngine.playLockedDoor();
         commitState((prev) =>
           advanceClockAndPulse(prev, 0, hotspot.bpmDelta ?? 12)
         );
+        const randomLocked =
+          hotspot.lockedMessage ||
+          LOCKED_DOOR_LINES[Math.floor(Math.random() * LOCKED_DOOR_LINES.length)];
+        if (state.splitDecision === 'undecided' && !state.activeRescue) {
+          setDialogue({
+            lines: [
+              {
+                speaker: 'sistem',
+                speakerName: hotspot.label.toUpperCase(),
+                text: randomLocked,
+                emotion: 'tremble',
+              },
+              ...filterDialogueByRoom(SPLIT_DECISION_LINES, state),
+            ],
+            currentIndex: 0,
+            choices: [
+              {
+                id: 'choose_together',
+                label: 'BİRLİKTE KALALIM',
+                sublabel: 'Tüm roller aktif — ama fener pili daha hızlı tükenir',
+              },
+              {
+                id: 'choose_split',
+                label: '2-2 BÖLÜNELİM',
+                sublabel: 'Pil tasarrufu — ama ayrılanların rol gücü kapanır',
+                danger: true,
+              },
+            ],
+            onChoiceAction: 'split_decision',
+          });
+          return;
+        }
         setDialogue({
           lines: [
             {
               speaker: 'sistem',
               speakerName: hotspot.label.toUpperCase(),
-              text:
-                hotspot.lockedMessage ||
-                'Kapı içeriden kilitli. Zorlamaya rağmen açılmıyor.',
+              text: randomLocked,
               emotion: 'tremble',
             },
           ],
@@ -1063,20 +1311,52 @@ export default function App() {
         return;
       }
 
-      // Metroidvania item lock check
+      // Metroidvania item lock check (can also trigger first-obstacle split debate in any building!)
       if (hotspot.requiresItem && !state.inventory.includes(hotspot.requiresItem)) {
         audioEngine.playLockedDoor();
         commitState((prev) =>
           advanceClockAndPulse(prev, 0, hotspot.bpmDelta ?? 8)
         );
+        const randomLocked =
+          hotspot.lockedMessage ||
+          LOCKED_DOOR_LINES[Math.floor(Math.random() * LOCKED_DOOR_LINES.length)];
+        if (state.splitDecision === 'undecided' && !state.activeRescue) {
+          setDialogue({
+            lines: [
+              {
+                speaker: 'osman',
+                speakerName: 'OSMAN',
+                portrait: '/profil_osman.jpg',
+                text: randomLocked,
+                emotion: 'tremble',
+              },
+              ...filterDialogueByRoom(SPLIT_DECISION_LINES, state),
+            ],
+            currentIndex: 0,
+            choices: [
+              {
+                id: 'choose_together',
+                label: 'BİRLİKTE KALALIM',
+                sublabel: 'Tüm roller aktif — ama fener pili daha hızlı tükenir',
+              },
+              {
+                id: 'choose_split',
+                label: '2-2 BÖLÜNELİM',
+                sublabel: 'Pil tasarrufu — ama ayrılanların rol gücü kapanır',
+                danger: true,
+              },
+            ],
+            onChoiceAction: 'split_decision',
+          });
+          return;
+        }
         setDialogue({
           lines: [
             {
               speaker: 'osman',
               speakerName: 'OSMAN',
               portrait: '/profil_osman.jpg',
-              text:
-                hotspot.lockedMessage || 'Bu kilidi açmak için gerekli eşya eksik.',
+              text: randomLocked,
               emotion: 'tremble',
             },
           ],
@@ -1242,6 +1522,55 @@ export default function App() {
           // Location-Aware Dialogue Filter: ONLY companions in the SAME room speak normally!
           const roomFiltered = filterDialogueByRoom(rawLines, state);
 
+          // Variable Pickup Pools (3-4 randomized variations for fuses, boxes, batteries)
+          const pickVar = (arr: string[]) =>
+            arr[Math.floor(Math.random() * arr.length)];
+          if (
+            hotspot.givesItem === 'projektor_sigortasi_1' ||
+            hotspot.givesItem === 'projektor_sigortasi_2'
+          ) {
+            roomFiltered.unshift({
+              speaker: 'osman',
+              speakerName: 'OSMAN',
+              portrait: '/profil_osman.jpg',
+              text: pickVar(PICKUP_FUSE_LINES),
+              emotion: 'normal',
+            });
+          } else if (hotspot.givesBlackBox) {
+            roomFiltered.unshift({
+              speaker: 'osman',
+              speakerName: 'OSMAN',
+              portrait: '/profil_osman.jpg',
+              text: pickVar(PICKUP_BLACKBOX_LINES),
+              emotion: 'tremble',
+            });
+          } else if (hotspot.givesBattery) {
+            roomFiltered.unshift({
+              speaker: 'osman',
+              speakerName: 'OSMAN',
+              portrait: '/profil_osman.jpg',
+              text: pickVar(PICKUP_BATTERY_LINES),
+              emotion: 'normal',
+            });
+          }
+
+          // Same-room multi-bubble squad banter on key pickups/anomalies
+          const companions = getCompanionsInRoom(state);
+          if (companions.length > 0) {
+            if (hotspot.givesBlackBox) {
+              roomFiltered.push(
+                ...buildSameRoomBanter(companions, 'blackbox', state.paranoiaMode)
+              );
+            } else if (
+              hotspot.givesItem === 'projektor_sigortasi_1' ||
+              hotspot.givesItem === 'projektor_sigortasi_2'
+            ) {
+              roomFiltered.push(
+                ...buildSameRoomBanter(companions, 'fuse', state.paranoiaMode)
+              );
+            }
+          }
+
           // Sefa's Archive Analyst bonus tip when picking up Black Boxes in the same room
           if (
             hotspot.givesBlackBox &&
@@ -1263,7 +1592,9 @@ export default function App() {
               currentIndex: 0,
               onCompleteAction: hotspot.givesBlackBox
                 ? 'check_crisis_after_box'
-                : undefined,
+                : state.splitDecision === 'undecided' && !state.activeRescue
+                  ? 'maybe_split_after_clue'
+                  : 'maybe_calm_human_moment',
             });
             return;
           }
@@ -1309,11 +1640,37 @@ export default function App() {
         startedAt: Date.now(),
       });
     } else if (completeAction === 'check_crisis_after_box' && state) {
-      maybeTriggerMilestoneCrisis(state);
+      const fired = maybeTriggerMilestoneCrisis(state);
+      if (!fired && state.splitDecision === 'undecided') {
+        triggerSplitDebateIfUndecided(state);
+      }
+    } else if (completeAction === 'maybe_split_after_clue' && state) {
+      triggerSplitDebateIfUndecided(state);
+    } else if (completeAction === 'maybe_calm_human_moment' && state) {
+      const calm = buildCalmHumanMoment(state, getCompanionsInRoom(state));
+      if (calm && Math.random() < 0.45) {
+        commitState((prev) => ({
+          ...prev,
+          flags: { ...prev.flags, [calm.flagKey]: true },
+        }));
+        setDialogue({
+          lines: calm.lines,
+          currentIndex: 0,
+          choices: calm.choices,
+          onChoiceAction: calm.actionId,
+        });
+      }
     } else if (completeAction === 'finish_betrayal_ending' && state) {
       triggerEnding('betrayal', state);
     }
-  }, [dialogue, state, maybeTriggerMilestoneCrisis, triggerEnding]);
+  }, [
+    dialogue,
+    state,
+    maybeTriggerMilestoneCrisis,
+    triggerSplitDebateIfUndecided,
+    commitState,
+    triggerEnding,
+  ]);
 
   const handleDialogueChoice = useCallback(
     (choiceId: string) => {
@@ -1341,18 +1698,22 @@ export default function App() {
           splitDecision: 'split',
           squad: {
             ...prev.squad,
-            kerem: {
-              ...prev.squad.kerem,
-              locationLabel: 'Pansiyon Yemekhanesi',
-              locationPin: 'pansiyon',
-              locationScene: 'yemekhane',
-            },
-            ebubekir: {
-              ...prev.squad.ebubekir,
-              locationLabel: 'Konferans Sahnesi',
-              locationPin: 'konferans_sahne',
-              locationScene: 'konferans_sahne',
-            },
+            kerem: prev.squad.kerem.alive
+              ? {
+                  ...prev.squad.kerem,
+                  locationLabel: 'Pansiyon Yemekhanesi',
+                  locationPin: 'pansiyon',
+                  locationScene: 'yemekhane',
+                }
+              : prev.squad.kerem,
+            ebubekir: prev.squad.ebubekir.alive
+              ? {
+                  ...prev.squad.ebubekir,
+                  locationLabel: 'Konferans Sahnesi',
+                  locationPin: 'konferans_sahne',
+                  locationScene: 'konferans_sahne',
+                }
+              : prev.squad.ebubekir,
           },
         }));
         setDialogue({
@@ -1368,9 +1729,468 @@ export default function App() {
           ],
           currentIndex: 0,
         });
+      } else if (
+        choiceId === 'share_battery' ||
+        choiceId === 'lighten_mood' ||
+        choiceId === 'strict_discipline' ||
+        choiceId === 'reassure_team' ||
+        choiceId === 'joke_morale' ||
+        choiceId === 'cold_focus'
+      ) {
+        const trustDelta =
+          choiceId === 'share_battery'
+            ? 15
+            : choiceId === 'reassure_team'
+              ? 14
+              : choiceId === 'joke_morale'
+                ? 8
+                : choiceId === 'lighten_mood'
+                  ? 6
+                  : choiceId === 'strict_discipline'
+                    ? -6
+                    : -8;
+        const batteryDelta = choiceId === 'share_battery' ? -10 : 0;
+        const bpmDelta = trustDelta > 0 ? -8 : 8;
+
+        commitState((prev) => {
+          const nextSquad = { ...prev.squad };
+          getCompanionsInRoom(prev).forEach((id) => {
+            nextSquad[id] = {
+              ...nextSquad[id],
+              trust: adjustTrust(nextSquad[id].trust, trustDelta),
+              bpm: clampBpm(nextSquad[id].bpm + bpmDelta),
+            };
+          });
+          return {
+            ...prev,
+            battery: Math.max(8, prev.battery + batteryDelta),
+            squad: nextSquad,
+          };
+        });
+
+        const responseMap: Record<string, string> = {
+          share_battery:
+            'Sağ ol Osman, fenerim kendine geldi. Sırtın bende, merak etme.',
+          lighten_mood:
+            'Hafifçe güldü. "Haklısın... biraz nefes aldık, devam edelim."',
+          strict_discipline:
+            'Sessizce başını salladı ama gözlerinde soğuk bir mesafe belirdi.',
+          reassure_team:
+            'Derin bir nefes aldı. "Sözüne güveniyorum Osman. Beraber çıkacağız."',
+          joke_morale:
+            'Kısa bir gülüş karanlığı böldü. "Fizik sınavına kalacağımıza buradan çıkalım bari!"',
+          cold_focus:
+            'Kimse tek kelime etmeden arkana geçti. Ortam buz gibi soğudu.',
+        };
+
+        setDialogue({
+          lines: [
+            {
+              speaker: 'osman',
+              speakerName: 'EKİP MORALİ',
+              portrait: '/profil_osman.jpg',
+              text: responseMap[choiceId],
+              emotion: trustDelta > 0 ? 'normal' : 'tremble',
+            },
+          ],
+          currentIndex: 0,
+        });
       }
     },
     [commitState]
+  );
+
+  // Manuel Taktik Harita Ekibi Ayır / Birleştir kontrolü
+  const handleToggleSplitSquad = useCallback(() => {
+    if (!state || state.activeRescue) return;
+    if (state.splitDecision === 'split') {
+      // Ekibi Osman'ın mevcut konumunda birleştir
+      const osman = state.squad.osman;
+      commitState((prev) => {
+        const nextSquad = { ...prev.squad };
+        (['kerem', 'ebubekir', 'sefa'] as SquadMemberId[]).forEach((id) => {
+          if (!nextSquad[id].alive) return;
+          nextSquad[id] = {
+            ...nextSquad[id],
+            locationLabel: osman.locationLabel,
+            locationPin: osman.locationPin,
+            locationScene: osman.locationScene,
+          };
+        });
+        return {
+          ...prev,
+          splitDecision: 'together',
+          squad: nextSquad,
+        };
+      });
+      audioEngine.playRadioOpen();
+      setPingToast({
+        id: Date.now(),
+        memberId: 'osman',
+        speakerName: 'EKİP TOPLANDI',
+        portrait: '/profil_osman.jpg',
+        text: `Tüm sağ ekip ${osman.locationLabel} noktasında birleşti. Tüm rol güçleri aktif.`,
+        emotion: 'normal',
+      });
+      scheduleAppTimer(() => setPingToast(null), 4200);
+    } else {
+      // Ekibi 2-2 böl (Kerem & Ebubekir farklı binalara dağılır, Sefa yanında kalır)
+      commitState((prev) => {
+        const osmanPin = prev.squad.osman.locationPin;
+        const keremSpot =
+          osmanPin === 'pansiyon'
+            ? { label: 'Okul Bahçesi', pin: 'bahce' as const, scene: 'bahce' as SceneId }
+            : { label: 'Pansiyon Yemekhanesi', pin: 'pansiyon' as const, scene: 'yemekhane' as SceneId };
+        const ebuSpot =
+          osmanPin === 'konferans_sahne'
+            ? { label: 'Halı Saha', pin: 'halisaha' as const, scene: 'halisaha' as SceneId }
+            : { label: 'Konferans Sahnesi', pin: 'konferans_sahne' as const, scene: 'konferans_sahne' as SceneId };
+
+        return {
+          ...prev,
+          splitDecision: 'split',
+          squad: {
+            ...prev.squad,
+            kerem: prev.squad.kerem.alive
+              ? {
+                  ...prev.squad.kerem,
+                  locationLabel: keremSpot.label,
+                  locationPin: keremSpot.pin,
+                  locationScene: keremSpot.scene,
+                }
+              : prev.squad.kerem,
+            ebubekir: prev.squad.ebubekir.alive
+              ? {
+                  ...prev.squad.ebubekir,
+                  locationLabel: ebuSpot.label,
+                  locationPin: ebuSpot.pin,
+                  locationScene: ebuSpot.scene,
+                }
+              : prev.squad.ebubekir,
+          },
+        };
+      });
+      audioEngine.playRadioOpen();
+      setPingToast({
+        id: Date.now(),
+        memberId: 'kerem',
+        speakerName: 'EKİP BÖLÜNDÜ (2-2)',
+        portrait: '/profil_kerem.jpg',
+        text: 'Pil tasarrufu aktif. Uzak arkadaşların EKG sinyali bulanıklaşır; [PING] ile yoklayabilirsin.',
+        emotion: 'tremble',
+      });
+      scheduleAppTimer(() => setPingToast(null), 4600);
+    }
+  }, [state, commitState, scheduleAppTimer]);
+
+  // [PING] Telsiz Yoklama (18s cooldown, zengin durum havuzları, taklitçi tekrarı & ölü 03:00+ glitch)
+  const handlePingMember = useCallback(
+    (targetId: ConfrontationTargetId) => {
+      if (!state || pingCooldownSec > 0) return;
+      const member = state.squad[targetId];
+      if (!member) return;
+
+      audioEngine.unlock();
+      audioEngine.playPingChirp();
+      setPingCooldownSec(18);
+
+      const resolution = resolvePingOutcome(state, targetId);
+
+      // Show brief transmitting indicator when waiting for distant reply
+      if (resolution.delayMs >= 1000) {
+        setPingToast({
+          id: Date.now(),
+          memberId: targetId,
+          speakerName: `${member.name.toUpperCase()} · ARANIYOR...`,
+          portrait: member.portrait,
+          text: 'Telsiz ping sinyali gönderildi...',
+          emotion: 'normal',
+        });
+      }
+
+      scheduleAppTimer(() => {
+        const pick = <T,>(arr: T[]): T =>
+          arr[Math.floor(Math.random() * arr.length)];
+
+        if (resolution.category === 'dead_silent') {
+          audioEngine.playRadioClose();
+          setPingToast({
+            id: Date.now(),
+            memberId: targetId,
+            speakerName: member.name.toUpperCase(),
+            portrait: member.portrait,
+            text: '[SİNYAL YOK]',
+            emotion: 'normal',
+            isNoReply: true,
+          });
+        } else if (resolution.category === 'dead_glitch') {
+          audioEngine.playStaticGlitch();
+          setPingToast({
+            id: Date.now(),
+            memberId: targetId,
+            speakerName: `${member.name.toUpperCase()} · 0 BPM`,
+            portrait: member.portrait,
+            text: pick(PING_DEAD_GLITCH_WHISPERS),
+            emotion: 'glitch',
+            isGlitch: true,
+          });
+        } else if (resolution.category === 'same_room') {
+          audioEngine.playSpeechBlip(targetId, 'normal', false);
+          setPingToast({
+            id: Date.now(),
+            memberId: targetId,
+            speakerName: member.name.toUpperCase(),
+            portrait: member.portrait,
+            text: pick(PING_SAME_ROOM_REPLIES),
+            emotion: 'normal',
+          });
+        } else if (resolution.category === 'mimic') {
+          // Taklitçi: ~350ms doğal olmayan hız + üst üste 2 kez virgülüne kadar aynı cümle!
+          audioEngine.playSpeechBlip(targetId, 'normal', true);
+          setPingToast({
+            id: Date.now(),
+            memberId: targetId,
+            speakerName: `${member.name.toUpperCase()} (TELSİZ · ANINDA)`,
+            portrait: member.portrait,
+            text: PING_MIMIC_FIXED_REPLIES[targetId],
+            emotion: 'normal',
+          });
+        } else if (resolution.category === 'no_reply') {
+          audioEngine.playRadioClose();
+          setPingToast({
+            id: Date.now(),
+            memberId: targetId,
+            speakerName: `${member.name.toUpperCase()} (TELSİZ)`,
+            portrait: member.portrait,
+            text: '[CEVAP YOK] — Kuru cızırtıdan başka ses gelmedi.',
+            emotion: 'tremble',
+            isNoReply: true,
+          });
+        } else if (resolution.category === 'danger') {
+          audioEngine.playRadioOpen();
+          audioEngine.playSpeechBlip(targetId, 'panic', false);
+          if (resolution.attractsAfsin) {
+            commitState((prev) => ({
+              ...prev,
+              afsinLocation: prev.squad[targetId].locationPin,
+              squad: {
+                ...prev.squad,
+                [targetId]: {
+                  ...prev.squad[targetId],
+                  bpm: clampBpm(prev.squad[targetId].bpm + 22),
+                },
+              },
+            }));
+          }
+          setPingToast({
+            id: Date.now(),
+            memberId: targetId,
+            speakerName: `${member.name.toUpperCase()} (TELSİZ · TEHLİKE)`,
+            portrait: member.portrait,
+            text: pick(PING_DANGER_REPLIES),
+            emotion: 'panic',
+          });
+        } else if (resolution.category === 'searching') {
+          audioEngine.playRadioOpen();
+          audioEngine.playSpeechBlip(targetId, 'normal', false);
+          setPingToast({
+            id: Date.now(),
+            memberId: targetId,
+            speakerName: `${member.name.toUpperCase()} (TELSİZ)`,
+            portrait: member.portrait,
+            text: pick(buildPingSearchingReplies(member.locationLabel)),
+            emotion: 'normal',
+          });
+        } else {
+          audioEngine.playRadioOpen();
+          audioEngine.playSpeechBlip(targetId, 'normal', false);
+          setPingToast({
+            id: Date.now(),
+            memberId: targetId,
+            speakerName: `${member.name.toUpperCase()} (TELSİZ)`,
+            portrait: member.portrait,
+            text: pick(PING_SAFE_REPLIES),
+            emotion: 'normal',
+          });
+        }
+
+        scheduleAppTimer(() => setPingToast(null), 5000);
+      }, resolution.delayMs);
+    },
+    [state, pingCooldownSec, commitState, scheduleAppTimer]
+  );
+
+  // Klon Yüzleşmesi ([YÜZLEŞ]) Başlatma, Bağışlama ve Atış Sonuçları
+  const isOverlayBlocked = Boolean(
+    encounter ||
+      radioCrisis ||
+      suspiciousDoor ||
+      wirePuzzleOpen ||
+      flatlineEvent ||
+      terminalOpen ||
+      confrontation
+  );
+
+  const handleStartConfrontation = useCallback(
+    (targetId: ConfrontationTargetId) => {
+      if (!state) return;
+      if (!canConfrontMember(state, targetId, isOverlayBlocked)) return;
+
+      const sceneDef = SCENES[state.currentScene];
+      const isMimic =
+        state.cloneInfiltrated && state.infiltratorId === targetId;
+
+      setDialogue(null);
+      setPingToast(null);
+      setConfrontation({
+        targetId,
+        isMimic,
+        sceneImage: sceneDef.image,
+        sceneTitle: sceneDef.title,
+      });
+    },
+    [state, isOverlayBlocked]
+  );
+
+  const handleConfrontForgive = useCallback(() => {
+    if (!confrontation || !state) return;
+    const { targetId } = confrontation;
+    const member = state.squad[targetId];
+    setConfrontation(null);
+
+    commitState((prev) => ({
+      ...prev,
+      squad: {
+        ...prev.squad,
+        [targetId]: {
+          ...prev.squad[targetId],
+          trust: adjustTrust(prev.squad[targetId].trust, -45),
+          bpm: clampBpm(prev.squad[targetId].bpm + 16),
+        },
+      },
+    }));
+
+    setDialogue({
+      lines: [
+        {
+          speaker: targetId,
+          speakerName: member.name.toUpperCase(),
+          portrait: member.portrait,
+          text: CONFRONTATION_FORGIVE_LINES[targetId],
+          emotion: 'tremble',
+        },
+      ],
+      currentIndex: 0,
+    });
+  }, [confrontation, state, commitState]);
+
+  const handleConfrontShotResult = useCallback(
+    (outcome: 'mimic' | 'real') => {
+      if (!confrontation || !state) return;
+      const { targetId } = confrontation;
+      const member = state.squad[targetId];
+      setConfrontation(null);
+
+      if (outcome === 'mimic') {
+        // Senaryo 1: Taklitçi yok edildi, tehdit düştü, 3 sn sonra gerçek arkadaş telsizden bağlanır!
+        commitState((prev) => ({
+          ...prev,
+          ammo: Math.max(0, prev.ammo - 1),
+          cloneInfiltrated: false,
+          infiltratorId: null,
+          afsinLocation: pickNextAfsinBuilding(prev.afsinLocation),
+          encountersSurvived: prev.encountersSurvived + 1,
+          squad: {
+            ...prev.squad,
+            osman: {
+              ...prev.squad.osman,
+              bpm: clampBpm(prev.squad.osman.bpm - 18),
+            },
+            [targetId]: {
+              ...prev.squad[targetId],
+              isMimicRevealed: false,
+              trust: adjustTrust(prev.squad[targetId].trust, 20),
+            },
+          },
+        }));
+
+        scheduleAppTimer(() => {
+          audioEngine.playRadioOpen();
+          setDialogue({
+            lines: [
+              {
+                speaker: targetId,
+                speakerName: `${member.name.toUpperCase()} (GERÇEK TELSİZ)`,
+                portrait: member.portrait,
+                text: `Osman, az önce yanındaki o şey ben değildim, iyi misin?! Sinyal düzeldi, hemen yanına geliyorum!`,
+                emotion: 'panic',
+                isRadioTransmission: true,
+              },
+            ],
+            currentIndex: 0,
+          });
+        }, 3000);
+        return;
+      }
+
+      // Senaryo 2: Gerçek arkadaş vuruldu -> kalıcı ölü (0 BPM), 2.5 sn sonra panik telsiz + tüm güven -50 + Paranoya Modu
+      commitState((prev) => {
+        const nextSquad = { ...prev.squad };
+        nextSquad[targetId] = {
+          ...nextSquad[targetId],
+          alive: false,
+          bpm: 0,
+          signalLostAt: SCENES[prev.currentScene]?.title ?? 'Bilinmiyor',
+        };
+        nextSquad.osman = {
+          ...nextSquad.osman,
+          bpm: clampBpm(nextSquad.osman.bpm + 34),
+        };
+        return {
+          ...prev,
+          ammo: Math.max(0, prev.ammo - 1),
+          paranoiaMode: true,
+          squad: nextSquad,
+        };
+      });
+
+      scheduleAppTimer(() => {
+        commitState((prev) => {
+          const nextSquad = { ...prev.squad };
+          const survivors: SquadMemberId[] = [];
+          (['kerem', 'ebubekir', 'sefa'] as SquadMemberId[]).forEach((id) => {
+            if (id !== targetId && nextSquad[id].alive) {
+              survivors.push(id);
+              nextSquad[id] = {
+                ...nextSquad[id],
+                trust: adjustTrust(nextSquad[id].trust, -50),
+                bpm: clampBpm(nextSquad[id].bpm + 36),
+              };
+            }
+          });
+          if (survivors.length > 0) {
+            const speakerId = survivors[0];
+            const speakerMember = nextSquad[speakerId];
+            audioEngine.playRadioOpen();
+            setDialogue({
+              lines: [
+                {
+                  speaker: speakerId,
+                  speakerName: `${speakerMember.name.toUpperCase()} (TELSİZ · PANİK)`,
+                  portrait: speakerMember.portrait,
+                  text: `Osman o silah sesi neydi?! ${member.name}'in nabzı 0'a düştü! Ne yaptın sen?!`,
+                  emotion: 'panic',
+                  isRadioTransmission: true,
+                },
+              ],
+              currentIndex: 0,
+            });
+          }
+          return { ...prev, squad: nextSquad };
+        });
+      }, 2500);
+    },
+    [confrontation, state, commitState, scheduleAppTimer]
   );
 
   // Radio Crisis handlers (Realistic 3-Choice Rescue System)
@@ -1919,15 +2739,23 @@ export default function App() {
           {/* Bottom Split: Left Compact Squad Panel + Right 16:9 Stage */}
           <div className="flex-1 min-h-0 flex overflow-hidden">
             <SquadSidebar
-              squad={state.squad}
+              state={state}
               stressHigh={state.squad.osman.bpm >= 135}
               afsinProximity={afsinInCurrentBuilding}
               flatlineEvent={flatlineEvent}
+              isOverlayBlocked={isOverlayBlocked}
+              pingCooldownSec={pingCooldownSec}
+              onPingMember={handlePingMember}
+              onConfrontMember={handleStartConfrontation}
             />
 
             <div className="flex-1 min-w-0 h-full relative flex items-center justify-center bg-black overflow-hidden">
               {state.currentView === 'map' ? (
-                <CampusMap state={state} onSelectPin={handleSelectMapPin} />
+                <CampusMap
+                  state={state}
+                  onSelectPin={handleSelectMapPin}
+                  onToggleSplitSquad={handleToggleSplitSquad}
+                />
               ) : (
                 <FlashlightScene
                   scene={SCENES[state.currentScene]}
@@ -1941,6 +2769,7 @@ export default function App() {
                     Boolean(encounter) ||
                     Boolean(suspiciousDoor) ||
                     Boolean(flatlineEvent) ||
+                    Boolean(confrontation) ||
                     wirePuzzleOpen ||
                     terminalOpen ||
                     screen === 'paused'
@@ -1951,6 +2780,36 @@ export default function App() {
                   onLightMove={handleLightMoveInScene}
                 />
               )}
+
+              {/* Non-Blocking Radio [PING] Reply Toast */}
+              {pingToast && !confrontation && (
+                <button
+                  type="button"
+                  data-testid="ping-toast"
+                  onClick={() => setPingToast(null)}
+                  className={`absolute top-2.5 right-3 z-30 max-w-[320px] text-left px-2.5 py-1.5 border shadow-[0_10px_28px_rgba(0,0,0,0.9)] cursor-pointer transition-opacity ${
+                    pingToast.isGlitch
+                      ? 'bg-red-950/95 border-red-500 text-red-200 animate-screen-shake'
+                      : pingToast.isNoReply
+                        ? 'bg-zinc-950/95 border-zinc-600 text-zinc-300'
+                        : 'bg-zinc-950/94 border-emerald-500/75 text-zinc-100'
+                  }`}
+                >
+                  <div className="font-mono-tech text-[9px] tracking-wider uppercase text-amber-300 flex items-center justify-between gap-2">
+                    <span>{pingToast.speakerName}</span>
+                    <span className="text-zinc-500">×</span>
+                  </div>
+                  <p
+                    className={`mt-0.5 text-[11px] leading-snug ${
+                      pingToast.isGlitch
+                        ? 'font-mono-tech text-red-300 font-bold'
+                        : 'text-zinc-100'
+                    }`}
+                  >
+                    {pingToast.text}
+                  </p>
+                </button>
+              )}
             </div>
           </div>
 
@@ -1960,6 +2819,7 @@ export default function App() {
             !encounter &&
             !suspiciousDoor &&
             !wirePuzzleOpen &&
+            !confrontation &&
             !terminalOpen && (
               <DialogueBox
                 line={dialogue.lines[dialogue.currentIndex]}
@@ -1974,7 +2834,7 @@ export default function App() {
             )}
 
           {/* Suspicious Door 3-Option Modal */}
-          {suspiciousDoor && (
+          {suspiciousDoor && !confrontation && (
             <SuspiciousDoorModal
               prompt={suspiciousDoor}
               companionsInRoom={companionsInCurrentRoom}
@@ -1985,7 +2845,7 @@ export default function App() {
           )}
 
           {/* Realistic 3-Option Timed Radio Crisis Modal */}
-          {radioCrisis && (
+          {radioCrisis && !confrontation && (
             <RadioCrisisModal
               crisis={radioCrisis}
               caller={state.squad[radioCrisis.callerId]}
@@ -2001,7 +2861,7 @@ export default function App() {
           )}
 
           {/* 4-Wire Matching Rescue Mini-Puzzle */}
-          {wirePuzzleOpen && state.activeRescue && (
+          {wirePuzzleOpen && state.activeRescue && !confrontation && (
             <WirePuzzleModal
               targetLabel={state.activeRescue.targetLabel}
               targetMemberName={state.squad[state.activeRescue.targetMemberId].name}
@@ -2014,6 +2874,19 @@ export default function App() {
 
           {/* Live 168 -> 0 BPM Radio Death Trauma Overlay */}
           {flatlineEvent && <FlatlineBannerOverlay event={flatlineEvent} />}
+
+          {/* Clone Confrontation Overlay (SORGULA / BAĞIŞLA / SIK) */}
+          {confrontation && (
+            <ConfrontationOverlay
+              confrontation={confrontation}
+              member={state.squad[confrontation.targetId]}
+              ammo={state.ammo}
+              codes={state.codes}
+              paranoiaMode={state.paranoiaMode}
+              onForgive={handleConfrontForgive}
+              onShotResult={handleConfrontShotResult}
+            />
+          )}
 
           {/* Afşin Darkness Sighting (Corridor / Konferans / Roaming) */}
           {encounter && encounter.type !== 'boss' && (

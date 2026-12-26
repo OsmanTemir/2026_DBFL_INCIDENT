@@ -80,18 +80,23 @@ export const SuspiciousDoorModal: React.FC<SuspiciousDoorModalProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                 {companionsInRoom.map((member) => {
                   const isTank = member.id === 'ebubekir';
+                  const refusesOrder = member.trust < 40;
                   return (
                     <button
                       key={member.id}
                       type="button"
+                      disabled={refusesOrder}
                       onClick={() => {
+                        if (refusesOrder) return;
                         audioEngine.playClick();
                         onSendCompanion(member.id);
                       }}
-                      className={`text-left px-2.5 py-2 border transition-colors flex items-center gap-2 cursor-pointer ${
-                        isTank
-                          ? 'bg-zinc-900 hover:bg-zinc-800 border-amber-500/70'
-                          : 'bg-zinc-900/80 hover:bg-red-950/50 border-zinc-700 hover:border-red-600/80'
+                      className={`text-left px-2.5 py-2 border transition-colors flex items-center gap-2 ${
+                        refusesOrder
+                          ? 'bg-zinc-950/80 border-red-900/60 opacity-60 cursor-not-allowed'
+                          : isTank
+                            ? 'bg-zinc-900 hover:bg-zinc-800 border-amber-500/70 cursor-pointer'
+                            : 'bg-zinc-900/80 hover:bg-red-950/50 border-zinc-700 hover:border-red-600/80 cursor-pointer'
                       }`}
                     >
                       <div className="w-8 h-8 shrink-0 border border-zinc-700 overflow-hidden bg-black">
@@ -111,19 +116,27 @@ export const SuspiciousDoorModal: React.FC<SuspiciousDoorModalProps> = ({
                             <User className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
                           )}
                           <span className="truncate">
-                            {isTank
-                              ? `${member.name}, önden kontrol et`
-                              : `${member.name}, kapıyı arala`}
+                            {refusesOrder
+                              ? `${member.name} reddediyor`
+                              : isTank
+                                ? `${member.name}, önden kontrol et`
+                                : `${member.name}, kapıyı arala`}
                           </span>
                         </div>
                         <div
                           className={`font-mono-tech text-[9px] leading-tight ${
-                            isTank ? 'text-amber-300' : 'text-red-300/90'
+                            refusesOrder
+                              ? 'text-red-400'
+                              : isTank
+                                ? 'text-amber-300'
+                                : 'text-red-300/90'
                           }`}
                         >
-                          {isTank
-                            ? 'Öncü & Kalkan · Yüksek refleks'
-                            : 'Riskli · Yaralanabilir, güven düşer'}
+                          {refusesOrder
+                            ? 'Güveni kırıldı — önden gitmeyi reddediyor'
+                            : isTank
+                              ? 'Öncü & Kalkan · Yüksek refleks'
+                              : 'Riskli · Yaralanabilir, güven düşer'}
                         </div>
                       </div>
                     </button>

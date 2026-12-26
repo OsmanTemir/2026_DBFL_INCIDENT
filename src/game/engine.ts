@@ -594,10 +594,145 @@ export function getBossDefenseDuration(sefaAssists: boolean): number {
   return sefaAssists ? 8 : 10;
 }
 
+/** 1..100 arası Undertale tarzı gizli funValue üretir */
+export function generateFunValue(rng: Rng = Math.random): number {
+  return 1 + Math.floor(rng() * 100);
+}
+
+/** Klon Yüzleşmesi ([YÜZLEŞ]) açılma koşulu: hayatta, aynı odada, mermi > 0 ve çakışan overlay yok */
+export function canConfrontMember(
+  state: SaveState,
+  memberId: SquadMemberId,
+  isBlockedByOverlay: boolean
+): boolean {
+  if (memberId === 'osman') return false;
+  if (isBlockedByOverlay) return false;
+  if (state.ammo <= 0) return false;
+  const member = state.squad[memberId];
+  if (!member || !member.alive) return false;
+  return isMemberInSameRoom(state, memberId);
+}
+
+/** Şüpheli kapıda önden yollama güven kontrolü (Güven < 40 ise reddeder) */
+export function canSendCompanionToDoor(
+  member: SaveState['squad'][SquadMemberId]
+): boolean {
+  return member.alive && member.trust >= 40;
+}
+
+/**
+ * Mesafe Bulanıklığı (EKG Sinyal Bozulması):
+ * - Aynı odada: 0px (cam gibi net)
+ * - Aynı bina / komşu bina: 1.3px
+ * - Uzak bina: 2.1px
+ */
+export function getEcgDistanceBlurPx(
+  state: SaveState,
+  memberId: SquadMemberId
+): number {
+  if (memberId === 'osman') return 0;
+  const member = state.squad[memberId];
+  if (!member || !member.alive) return 0;
+  if (isMemberInSameRoom(state, memberId)) return 0;
+
+  const osmanPin = state.squad.osman.locationPin;
+  if (member.locationPin === osmanPin) return 1.25;
+  if (ADJACENT_PINS[osmanPin]?.includes(member.locationPin)) return 1.5;
+  return 2.1;
+}
+
+/** Saniyelik canlı nabız dalgalanması (±1 veya ±2 BPM) */
+export function tickLiveBpm(
+  currentBpm: number,
+  targetBaseline: number,
+  rng: Rng = Math.random
+): number {
+  const stepMagnitude = rng() < 0.65 ? 1 : 2;
+  let direction = rng() < 0.5 ? -1 : 1;
+  if (currentBpm - targetBaseline >= 5) direction = -1;
+  if (targetBaseline - currentBpm >= 5) direction = 1;
+  return clampBpm(currentBpm + direction * stepMagnitude);
+}
+
+export interface PingResolution {
+  delayMs: number;
+  category:
+    | 'same_room'
+    | 'safe'
+    | 'searching'
+    | 'danger'
+    | 'no_reply'
+    | 'mimic'
+    | 'dead_silent'
+    | 'dead_glitch';
+  attractsAfsin: boolean;
+}
+
+/** [PING] Telsiz yoklama davranış çözümleyicisi */
+export function resolvePingOutcome(
+  state: SaveState,
+  memberId: SquadMemberId,
+  rng: Rng = Math.random
+): PingResolution {
+  const member = state.squad[memberId];
+  if (!member) {
+    return { delayMs: 200, category: 'dead_silent', attractsAfsin: false };
+  }
+
+  // Ölü (0 BPM) arkadaşa ping
+  if (!member.alive) {
+    const isAfter3am = state.minutesSinceMidnight >= 180;
+    if (isAfter3am && rng() < 0.1) {
+      return { delayMs: 3000, category: 'dead_glitch', attractsAfsin: false };
+    }
+    return { delayMs: 450, category: 'dead_silent', attractsAfsin: false };
+  }
+
+  // Aynı odadaki arkadaş
+  if (isMemberInSameRoom(state, memberId)) {
+    return { delayMs: 260, category: 'same_room', attractsAfsin: false };
+  }
+
+  // Kılık değiştirmiş taklitçi (~350ms doğal olmayan hızda anında yanıt)
+  const isMimicMember =
+    state.cloneInfiltrated && state.infiltratorId === memberId;
+  if (isMimicMember) {
+    return { delayMs: 350, category: 'mimic', attractsAfsin: false };
+  }
+
+  // %15 ihtimalle cevap gelmez (3 sn kuru cızırtı -> [CEVAP YOK])
+  if (rng() < 0.15) {
+    return { delayMs: 3000, category: 'no_reply', attractsAfsin: false };
+  }
+
+  const delayMs = 1500 + Math.floor(rng() * 1500);
+  const afsinNearMember =
+    state.afsinLocation === member.locationPin || member.bpm >= 118;
+
+  if (afsinNearMember) {
+    return { delayMs, category: 'danger', attractsAfsin: true };
+  }
+
+  if (rng() < 0.5) {
+    return { delayMs, category: 'searching', attractsAfsin: false };
+  }
+
+  return { delayMs, category: 'safe', attractsAfsin: false };
+}
+
+/** Klon yüzleşmesi tam boy şeffaf PNG yolu */
+export function getConfrontationSpritePath(
+  targetId: 'kerem' | 'ebubekir' | 'sefa',
+  expression: 'sorgulayici' | 'korku' | 'dehset'
+): string {
+  return `/${targetId}_${expression}.png`;
+}
+
 export function createInitialSaveState(
   codes: DynamicMatchCodes,
   offeredPasswordIds: number[],
-  selectedPasswordId: number
+  selectedPasswordId: number,
+  rng: Rng = Math.random
 ): SaveState {
   const squadCopy = {
     osman: { ...INITIAL_SQUAD.osman },
@@ -607,10 +742,13 @@ export function createInitialSaveState(
   };
 
   return {
-    version: 3,
+    version: 4,
     chapter: 1,
     minutesSinceMidnight: 0, // Saat 00:00'dan doğal başlar
     battery: 100,
+    ammo: 2,
+    funValue: generateFunValue(rng),
+    paranoiaMode: false,
     currentView: 'map',
     currentScene: 'bahce',
     flashlightOn: true,

@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   adjustTrust,
+  canConfrontMember,
+  canSendCompanionToDoor,
   clampBpm,
   computeEmfLevel,
   createInitialSaveState,
@@ -9,7 +11,10 @@ import {
   filterDialogueByRoom,
   formatGameClock,
   generateDynamicMatchCodes,
+  generateFunValue,
   getBossDefenseDuration,
+  getConfrontationSpritePath,
+  getEcgDistanceBlurPx,
   getFinalSwitchStatus,
   getPendingCrisisMilestone,
   getTimingSweetSpot,
@@ -18,11 +23,14 @@ import {
   pickNextAfsinBuilding,
   resolveCompanionRescue,
   resolveEnding,
+  resolvePingOutcome,
   resolveSuspiciousDoorScout,
   selectThreeHiddenPasswords,
+  tickLiveBpm,
   willHelpInBoss,
 } from './engine';
 import { buildIntroLines, MAP_PINS, PASSWORD_POOL, SCENES } from '../data/storyData';
+import { buildInterrogationResult, getFunValueSecretLine } from '../data/confrontationData';
 import {
   clearSave,
   hasSave,
@@ -363,4 +371,133 @@ test('extended prologue spans 23:45 to 00:00 with 80.4 MHz outage and exact scho
   assert.ok(fullText.includes('Devlet Bahçeli Fen Lisesi'));
   assert.ok(!fullText.includes('Düziçi'));
 });
+
+test('confrontation gating strictly checks alive, same room, ammo > 0, and no blocking overlay', () => {
+  const codes = generateDynamicMatchCodes(() => 0.4);
+  const base = createInitialSaveState(codes, [1, 5, 9], 5);
+
+  assert.equal(base.ammo, 2);
+  assert.equal(canConfrontMember(base, 'osman', false), false);
+  assert.equal(canConfrontMember(base, 'kerem', false), true);
+  assert.equal(canConfrontMember(base, 'kerem', true), false);
+  assert.equal(canConfrontMember({ ...base, ammo: 0 }, 'kerem', false), false);
+
+  const keremDead = {
+    ...base,
+    squad: { ...base.squad, kerem: { ...base.squad.kerem, alive: false } },
+  };
+  assert.equal(canConfrontMember(keremDead, 'kerem', false), false);
+
+  const keremOtherRoom = {
+    ...base,
+    currentView: 'scene' as const,
+    currentScene: 'bahce' as SceneId,
+    squad: {
+      ...base.squad,
+      kerem: {
+        ...base.squad.kerem,
+        locationPin: 'pansiyon' as const,
+        locationScene: 'yemekhane' as SceneId,
+      },
+    },
+  };
+  assert.equal(canConfrontMember(keremOtherRoom, 'kerem', false), false);
+  assert.equal(getConfrontationSpritePath('sefa', 'sorgulayici'), '/sefa_sorgulayici.png');
+  assert.equal(getConfrontationSpritePath('ebubekir', 'korku'), '/ebubekir_korku.png');
+  assert.equal(getConfrontationSpritePath('kerem', 'dehset'), '/kerem_dehset.png');
+});
+
+test('interrogation tests distinguish real human stress from mimic red-static & calm anomalies', () => {
+  const codes = generateDynamicMatchCodes(() => 0.5);
+  const mimicFlash = buildInterrogationResult('kerem', 'flashlight', true, codes, () => 0.2);
+  assert.equal(mimicFlash.redStaticFlash, true);
+  assert.equal(mimicFlash.emotion, 'glitch');
+
+  const realFlash = buildInterrogationResult('kerem', 'flashlight', false, codes, () => 0.2);
+  assert.equal(realFlash.redStaticFlash, undefined);
+  assert.equal(realFlash.emotion, 'panic');
+
+  const realHands = buildInterrogationResult('sefa', 'hands', false, codes, () => 0.3);
+  assert.equal(realHands.emotion, 'panic');
+  assert.ok(realHands.bpmSpike >= 145);
+
+  const mimicHands = buildInterrogationResult('sefa', 'hands', true, codes, () => 0.3);
+  assert.equal(mimicHands.emotion, 'normal');
+});
+
+test('ECG distance blur, live 1s BPM jitter, trust < 40 refusal, and ping outcomes behave accurately', () => {
+  const codes = generateDynamicMatchCodes(() => 0.3);
+  const base = createInitialSaveState(codes, [1, 5, 9], 5);
+
+  assert.equal(getEcgDistanceBlurPx(base, 'kerem'), 0);
+  const distantKerem = {
+    ...base,
+    currentView: 'scene' as const,
+    currentScene: 'bahce' as SceneId,
+    squad: {
+      ...base.squad,
+      kerem: {
+        ...base.squad.kerem,
+        locationPin: 'pansiyon' as const,
+        locationScene: 'yemekhane' as SceneId,
+      },
+    },
+  };
+  assert.ok(getEcgDistanceBlurPx(distantKerem, 'kerem') >= 1.2);
+
+  const nextBpm = tickLiveBpm(75, 76, () => 0.8);
+  assert.ok(Math.abs(nextBpm - 75) >= 1 && Math.abs(nextBpm - 75) <= 2);
+
+  assert.equal(canSendCompanionToDoor({ ...base.squad.kerem, trust: 40 }), true);
+  assert.equal(canSendCompanionToDoor({ ...base.squad.kerem, trust: 39 }), false);
+
+  // Same-room ping
+  assert.equal(resolvePingOutcome(base, 'sefa', () => 0.5).category, 'same_room');
+
+  // Mimic remote ping responds unusually fast (~350ms)
+  const mimicRemote = {
+    ...distantKerem,
+    cloneInfiltrated: true,
+    infiltratorId: 'kerem' as const,
+  };
+  const mimicPing = resolvePingOutcome(mimicRemote, 'kerem', () => 0.5);
+  assert.equal(mimicPing.category, 'mimic');
+  assert.equal(mimicPing.delayMs, 350);
+
+  // Dead member post-03:00 10% crimson glitch whisper
+  const deadAfter3am = {
+    ...base,
+    minutesSinceMidnight: 195,
+    squad: { ...base.squad, ebubekir: { ...base.squad.ebubekir, alive: false, bpm: 0 } },
+  };
+  assert.equal(resolvePingOutcome(deadAfter3am, 'ebubekir', () => 0.05).category, 'dead_glitch');
+  assert.equal(resolvePingOutcome(deadAfter3am, 'ebubekir', () => 0.5).category, 'dead_silent');
+});
+
+test('funValue stays in 1..100, triggers rare secrets, and legacy saves hydrate ammo/funValue/paranoiaMode', () => {
+  for (let i = 0; i < 20; i++) {
+    const fv = generateFunValue(() => i / 20);
+    assert.ok(fv >= 1 && fv <= 100);
+  }
+
+  const secret = getFunValueSecretLine(64, 'koridor', {});
+  assert.ok(secret !== null);
+  assert.equal(secret?.flagKey, 'fun_secret_60');
+
+  const storage = makeMockStorage();
+  const codes = generateDynamicMatchCodes(() => 0.2);
+  const legacySave = {
+    ...createInitialSaveState(codes, [1, 5, 9], 5),
+  } as Partial<ReturnType<typeof createInitialSaveState>>;
+  delete legacySave.ammo;
+  delete legacySave.funValue;
+  delete legacySave.paranoiaMode;
+  storage.setItem('dbfl2026_save', JSON.stringify(legacySave));
+
+  const hydrated = loadSave(storage);
+  assert.equal(hydrated?.ammo, 2);
+  assert.equal(hydrated?.funValue, 42);
+  assert.equal(hydrated?.paranoiaMode, false);
+});
+
 

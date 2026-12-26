@@ -605,6 +605,128 @@ class AudioEngine {
     osc.start(now);
     osc.stop(now + 0.22);
   }
+
+  /** Telsiz [PING] yoklama bip sesi */
+  public playPingChirp(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    [1320, 1760].forEach((hz, idx) => {
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(hz, now + idx * 0.055);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, now + idx * 0.055);
+      g.gain.linearRampToValueAtTime(0.08, now + idx * 0.055 + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.055 + 0.065);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(now + idx * 0.055);
+      osc.stop(now + idx * 0.055 + 0.075);
+    });
+  }
+
+  /** Yedek Ses (0ms–800ms): Metalik sürgü çekme ve kurulma mekanizması */
+  public playGunSlideFallback(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const click = (offset: number, startHz: number, endHz: number, dur: number, amp: number) => {
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(startHz, now + offset);
+      osc.frequency.exponentialRampToValueAtTime(endHz, now + offset + dur);
+
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(amp, now + offset);
+      g.gain.exponentialRampToValueAtTime(0.001, now + offset + dur + 0.02);
+
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(now + offset);
+      osc.stop(now + offset + dur + 0.03);
+    };
+
+    // Initial metallic rack pull (0.04s -> 0.42s)
+    const scrape = ctx.createBufferSource();
+    scrape.buffer = this.createNoiseBuffer(ctx, 0.38);
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(2800, now + 0.05);
+    bp.frequency.linearRampToValueAtTime(4200, now + 0.35);
+    bp.Q.setValueAtTime(5.5, now + 0.05);
+
+    const sg = ctx.createGain();
+    sg.gain.setValueAtTime(0.001, now + 0.04);
+    sg.gain.linearRampToValueAtTime(0.18, now + 0.14);
+    sg.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+
+    scrape.connect(bp);
+    bp.connect(sg);
+    sg.connect(ctx.destination);
+    scrape.start(now + 0.04);
+
+    click(0.03, 1900, 620, 0.05, 0.16);
+    click(0.42, 2400, 900, 0.06, 0.2);
+    // Forward slide snap (0.58s -> 0.78s)
+    click(0.58, 3100, 740, 0.08, 0.24);
+    click(0.71, 1450, 480, 0.07, 0.14);
+  }
+
+  /** Yedek Ses (1950ms anı): Tok yankılı patlama + kovan çınlaması */
+  public playGunShotFallback(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Punchy sub-bass concussive thump
+    const boom = ctx.createOscillator();
+    boom.type = 'sine';
+    boom.frequency.setValueAtTime(165, now);
+    boom.frequency.exponentialRampToValueAtTime(28, now + 0.42);
+
+    const bg = ctx.createGain();
+    bg.gain.setValueAtTime(0.48, now);
+    bg.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
+
+    boom.connect(bg);
+    bg.connect(ctx.destination);
+    boom.start(now);
+    boom.stop(now + 0.5);
+
+    // Sharp gunshot crack + dark hall echo tail
+    const blast = ctx.createBufferSource();
+    blast.buffer = this.createNoiseBuffer(ctx, 1.35);
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(5200, now);
+    lp.frequency.exponentialRampToValueAtTime(260, now + 1.25);
+
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0.52, now);
+    ng.gain.exponentialRampToValueAtTime(0.09, now + 0.22);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 1.32);
+
+    blast.connect(lp);
+    lp.connect(ng);
+    ng.connect(ctx.destination);
+    blast.start(now);
+
+    // Subtle brass casing clink ~1.48s after blast (matching 3.43s mark)
+    const clink = ctx.createOscillator();
+    clink.type = 'sine';
+    clink.frequency.setValueAtTime(4650, now + 1.48);
+    const cg = ctx.createGain();
+    cg.gain.setValueAtTime(0.001, now + 1.48);
+    cg.gain.linearRampToValueAtTime(0.035, now + 1.49);
+    cg.gain.exponentialRampToValueAtTime(0.001, now + 1.66);
+    clink.connect(cg);
+    cg.connect(ctx.destination);
+    clink.start(now + 1.48);
+    clink.stop(now + 1.68);
+  }
 }
 
 export const audioEngine = new AudioEngine();

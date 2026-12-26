@@ -220,11 +220,34 @@ export interface AfsinEncounterState {
   startedAt: number;
 }
 
+export type ConfrontationTargetId = 'kerem' | 'ebubekir' | 'sefa';
+
+export interface ConfrontationState {
+  targetId: ConfrontationTargetId;
+  isMimic: boolean;
+  sceneImage: string;
+  sceneTitle: string;
+}
+
+export interface PingToast {
+  id: number;
+  memberId: SquadMemberId;
+  speakerName: string;
+  portrait?: string;
+  text: string;
+  emotion: EmotionMode;
+  isGlitch?: boolean;
+  isNoReply?: boolean;
+}
+
 export interface SaveState {
   version: number;
   chapter: 1 | 2 | 3 | 4;
   minutesSinceMidnight: number; // Starts at 0 (00:00)
   battery: number; // 0..100
+  ammo: number; // 0..2 confrontation rounds
+  funValue: number; // 1..100 Undertale-style hidden run seed
+  paranoiaMode: boolean; // Activated if player shoots a real squadmate
   currentView: ViewMode;
   currentScene: SceneId;
   flashlightOn: boolean;
