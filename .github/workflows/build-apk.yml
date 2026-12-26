@@ -1,0 +1,70 @@
+name: Build 2026 DBFL Incident APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Kodu Cek
+        uses: actions/checkout@v4
+
+      - name: Node.js Kur
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Java 21 Kur
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Paketleri Yukle ve Web Derle
+        run: |
+          npm install --legacy-peer-deps
+          npm run build
+
+      - name: Capacitor Android Hazirla
+        run: |
+          npm install @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 --legacy-peer-deps
+          if [ ! -f capacitor.config.json ] && [ ! -f capacitor.config.ts ]; then
+            npx cap init "2026 DBFL Incident" "com.osmantemir.dbfl2026" --web-dir dist
+          fi
+          rm -rf android
+          npx cap add android
+
+      - name: Ozel Uygulama Ikonunu Uygula
+        run: |
+          if [ -f "public/ikon_2026_dbfl.jpg" ]; then
+            mkdir -p assets
+            convert public/ikon_2026_dbfl.jpg -resize 1024x1024! assets/icon.png || cp public/ikon_2026_dbfl.jpg assets/icon.png
+            npx -y @capacitor/assets generate --android || true
+          fi
+
+      - name: Yatay Ekran Kilidi Ekle
+        run: |
+          python3 -c '
+          p = "android/app/src/main/AndroidManifest.xml"
+          t = open(p).read()
+          if "android:screenOrientation" not in t:
+              t = t.replace("<activity", "<activity android:screenOrientation=\"sensorLandscape\"", 1)
+              open(p, "w").write(t)
+          '
+          npx cap sync android
+
+      - name: Debug APK Olustur
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: APK Dosyasini Yukle
+        uses: actions/upload-artifact@v4
+        with:
+          name: 2026-DBFL-Incident-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
