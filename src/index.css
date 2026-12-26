@@ -1,0 +1,239 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100vw;
+    height: 100dvh;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background-color: #050607;
+    color: #e4e4e7;
+    font-family: "DM Sans", system-ui, -apple-system, sans-serif;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+    touch-action: none;
+  }
+}
+
+.font-display {
+  font-family: "Barlow Condensed", system-ui, sans-serif;
+}
+
+.font-mono-tech {
+  font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* VHS Scanlines & CRT Grain */
+.vhs-scanlines {
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0) 0px,
+    rgba(255, 255, 255, 0) 2px,
+    rgba(0, 0, 0, 0.28) 3px,
+    rgba(0, 0, 0, 0.28) 4px
+  );
+}
+
+.vhs-vignette {
+  background: radial-gradient(
+    ellipse at center,
+    rgba(0, 0, 0, 0) 45%,
+    rgba(0, 0, 0, 0.72) 100%
+  );
+}
+
+/* Undertale Per-Character Emotion Animations */
+@keyframes charTremble {
+  0% {
+    transform: translate(0px, 0px);
+  }
+  25% {
+    transform: translate(-0.8px, 0.6px);
+  }
+  50% {
+    transform: translate(0.7px, -0.7px);
+  }
+  75% {
+    transform: translate(-0.5px, -0.5px);
+  }
+  100% {
+    transform: translate(0.6px, 0.5px);
+  }
+}
+
+@keyframes charPanic {
+  0% {
+    transform: translate(0px, 0px) rotate(0deg);
+  }
+  20% {
+    transform: translate(-1.8px, 1.4px) rotate(-2deg);
+  }
+  40% {
+    transform: translate(1.9px, -1.5px) rotate(2deg);
+  }
+  60% {
+    transform: translate(-1.5px, -1.6px) rotate(-1.5deg);
+  }
+  80% {
+    transform: translate(1.6px, 1.8px) rotate(1.5deg);
+  }
+  100% {
+    transform: translate(-1px, 0.5px) rotate(0deg);
+  }
+}
+
+@keyframes charGlitch {
+  0% {
+    transform: translate(0px, 0px) skewX(0deg);
+    opacity: 1;
+  }
+  18% {
+    transform: translate(-2.2px, 1px) skewX(-12deg);
+    opacity: 0.85;
+    text-shadow: 2px 0 #dc2626, -2px 0 #7f1d1d;
+  }
+  36% {
+    transform: translate(2.4px, -1.4px) skewX(14deg);
+    opacity: 1;
+    text-shadow: -2px 0 #ef4444, 1px 0 #fca5a5;
+  }
+  58% {
+    transform: translate(-1.5px, 1.8px) skewX(-6deg);
+    opacity: 0.72;
+  }
+  80% {
+    transform: translate(1.8px, -1px) skewX(9deg);
+    opacity: 0.96;
+  }
+  100% {
+    transform: translate(0px, 0px) skewX(0deg);
+    opacity: 1;
+  }
+}
+
+@keyframes vhsTrackingBar {
+  0% {
+    transform: translateY(-100%);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.14;
+  }
+  50% {
+    opacity: 0.08;
+  }
+  85% {
+    opacity: 0.14;
+  }
+  100% {
+    transform: translateY(100vh);
+    opacity: 0;
+  }
+}
+
+@keyframes screenShake {
+  0%,
+  100% {
+    transform: translate(0, 0);
+  }
+  20% {
+    transform: translate(-6px, 4px);
+  }
+  40% {
+    transform: translate(6px, -5px);
+  }
+  60% {
+    transform: translate(-5px, -3px);
+  }
+  80% {
+    transform: translate(5px, 4px);
+  }
+}
+
+@keyframes projectorFlicker {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  9% {
+    opacity: 0.82;
+  }
+  10% {
+    opacity: 1;
+  }
+  47% {
+    opacity: 0.95;
+  }
+  48% {
+    opacity: 0.4;
+  }
+  50% {
+    opacity: 0.98;
+  }
+  83% {
+    opacity: 0.88;
+  }
+}
+
+@keyframes ecgScroll {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.char-tremble {
+  display: inline-block;
+  animation: charTremble 0.24s steps(2, end) infinite;
+}
+
+.char-panic {
+  display: inline-block;
+  animation: charPanic 0.11s steps(2, end) infinite;
+}
+
+.char-glitch {
+  display: inline-block;
+  color: #f87171;
+  animation: charGlitch 0.14s steps(2, end) infinite;
+}
+
+.animate-vhs-bar {
+  animation: vhsTrackingBar 8.5s linear infinite;
+}
+
+.animate-screen-shake {
+  animation: screenShake 0.22s linear infinite;
+}
+
+.animate-projector-flicker {
+  animation: projectorFlicker 4.2s infinite;
+}
+
+.animate-ecg {
+  animation: ecgScroll 1.8s linear infinite;
+}
+
+.animate-ecg-fast {
+  animation: ecgScroll 0.85s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .char-tremble,
+  .char-panic,
+  .char-glitch,
+  .animate-vhs-bar,
+  .animate-screen-shake,
+  .animate-projector-flicker,
+  .animate-ecg,
+  .animate-ecg-fast {
+    animation: none !important;
+  }
+}

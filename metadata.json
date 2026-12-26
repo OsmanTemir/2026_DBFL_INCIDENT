@@ -1,0 +1,6 @@
+{
+  "name": "2026 DBFL INCIDENT",
+  "description": "Yatay mobil ekranlara tam uyumlu, analog korku ve kampüs keşif hayatta kalma oyunu.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

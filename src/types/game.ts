@@ -1,0 +1,213 @@
+export type ScreenState = 'title' | 'intro' | 'playing' | 'paused' | 'gameover';
+
+export type ViewMode = 'map' | 'scene';
+
+export type FlashlightControlMode = 'touch' | 'joystick';
+
+export type EmotionMode = 'normal' | 'tremble' | 'panic' | 'glitch';
+
+export type SpeakerId =
+  | 'osman'
+  | 'kerem'
+  | 'ebubekir'
+  | 'sefa'
+  | 'afsin'
+  | 'sistem'
+  | 'telsiz';
+
+export type SquadMemberId = 'osman' | 'kerem' | 'ebubekir' | 'sefa';
+
+export type SceneId =
+  | 'bahce'
+  | 'okul_giris'
+  | 'sinif_9c'
+  | 'pansiyon'
+  | 'koridor'
+  | 'yemekhane'
+  | 'konferans_sahne'
+  | 'konferans_koltuklar'
+  | 'halisaha';
+
+export type MapPinId =
+  | 'bahce'
+  | 'pansiyon'
+  | 'konferans_sahne'
+  | 'halisaha'
+  | 'spor_salonu';
+
+export type PasswordDifficulty = 'easy' | 'medium' | 'hard';
+
+export type EndingId =
+  | 'pacifist'
+  | 'sole_survivor'
+  | 'betrayal'
+  | 'signal_lost'
+  | 'timeline_reset';
+
+export type ItemId = 'nobetci_anahtari' | 'projektor_sigortasi';
+
+export type BlackBoxId = 'box_01' | 'box_02' | 'box_03';
+
+export interface DynamicMatchCodes {
+  takimKodu: string;
+  frekans: string;
+  kesintiSaati: string;
+  tersKelime: string;
+  tersKelimeTers: string;
+  sacmaKelime: string;
+  protokolKodu: string;
+  secretFreqCode: string;
+}
+
+export interface PasswordQuestion {
+  id: number;
+  difficulty: PasswordDifficulty;
+  question: string;
+  getExpectedAnswer: (codes: DynamicMatchCodes) => string;
+  wrongMimicAnswers: string[];
+  stutterFormatter?: (answer: string) => string;
+}
+
+export interface SquadMemberState {
+  id: SquadMemberId;
+  name: string;
+  role: string;
+  portrait: string;
+  alive: boolean;
+  bpm: number;
+  locationLabel: string;
+  locationPin: MapPinId;
+  signalLostAt?: string;
+  isMimicRevealed?: boolean;
+}
+
+export interface DialogueLine {
+  speaker: SpeakerId;
+  speakerName: string;
+  portrait?: string;
+  text: string;
+  emotion: EmotionMode;
+  isMimicVoice?: boolean;
+}
+
+export interface DialogueChoice {
+  id: string;
+  label: string;
+  sublabel?: string;
+  danger?: boolean;
+}
+
+export interface DialogueSession {
+  lines: DialogueLine[];
+  currentIndex: number;
+  choices?: DialogueChoice[];
+  onChoiceAction?: string;
+  onCompleteAction?: string;
+}
+
+export interface Hotspot {
+  id: string;
+  label: string;
+  actionTag: '[İNCELE]' | '[AL]' | '[GİR]' | '[TAK]' | '[AÇ]';
+  x: number; // percentage 0..100
+  y: number; // percentage 0..100
+  radius: number; // percentage hit radius
+  targetScene?: SceneId;
+  requiresItem?: ItemId;
+  lockedMessage?: string;
+  givesItem?: ItemId;
+  givesBlackBox?: BlackBoxId;
+  setsFlag?: string;
+  hideIfFlag?: string;
+  requiresFlag?: string;
+  requiresCompletedRun?: boolean;
+  triggersTerminal?: boolean;
+  isLockedSideDoor?: boolean;
+  inspectLines?: (state: SaveState) => DialogueLine[];
+  timeCostMinutes?: number;
+}
+
+export interface SceneDefinition {
+  id: SceneId;
+  title: string;
+  subtitle: string;
+  image: string;
+  mapPin: MapPinId;
+  backScene?: SceneId;
+  turnAroundScene?: SceneId;
+  turnAroundLabel?: string;
+  isPitchBlackWithoutFlag?: string;
+  hotspots: Hotspot[];
+}
+
+export interface MapPinDefinition {
+  id: MapPinId;
+  label: string;
+  shortCode: string;
+  x: number; // %
+  y: number; // %
+  entryScene?: SceneId;
+  isLockedBuilding?: boolean;
+  lockedWarning?: string;
+}
+
+export interface RadioCrisisState {
+  callerId: SquadMemberId;
+  isMimic: boolean;
+  claimedLocation: string;
+  actualGpsLocation: string;
+  gpsChecked: boolean;
+  passwordAsked: boolean;
+  passwordReplyText: string | null;
+  passwordReplyEmotion: EmotionMode;
+  openingMessage: string;
+  openingEmotion: EmotionMode;
+}
+
+export interface AfsinEncounterState {
+  type: 'darkness' | 'timing';
+  context: 'corridor' | 'konferans' | 'halisaha' | 'ambush';
+  startedAt: number;
+}
+
+export interface SaveState {
+  version: number;
+  chapter: 1 | 2 | 3 | 4;
+  minutesSinceMidnight: number; // 0 = 00:00, 360 = 06:00
+  battery: number; // 0..100
+  currentView: ViewMode;
+  currentScene: SceneId;
+  flashlightOn: boolean;
+  controlMode: FlashlightControlMode;
+  splitDecision: 'undecided' | 'together' | 'split';
+  cloneInfiltrated: boolean;
+  infiltratorId: SquadMemberId | null;
+  selectedPasswordId: number;
+  offeredPasswordIds: number[];
+  codes: DynamicMatchCodes;
+  inventory: ItemId[];
+  blackBoxes: BlackBoxId[];
+  flags: Record<string, boolean>;
+  squad: Record<SquadMemberId, SquadMemberState>;
+  visitedScenes: SceneId[];
+  radioCrisesResolved: number;
+  encountersSurvived: number;
+}
+
+export interface MetaState {
+  introIzlendi: boolean;
+  completedRuns: number;
+  unlockedEndings: EndingId[];
+}
+
+export interface EndingDefinition {
+  id: EndingId;
+  number: string;
+  title: string;
+  subtitle: string;
+  badgeText: string;
+  summary: string;
+  epilogueLines: string[];
+  accent: 'gold' | 'slate' | 'crimson' | 'blood' | 'cyan';
+  unlockHint: string;
+}
