@@ -8,19 +8,29 @@ import {
   Skull,
   Zap,
 } from 'lucide-react';
-import type { SquadMemberId, SquadMemberState } from '../types/game';
+import type {
+  AchievementId,
+  BossFinaleResult,
+  SquadMemberId,
+  SquadMemberState,
+} from '../types/game';
 import { getBossDefenseDuration, willHelpInBoss } from '../game/engine';
 import { AssetVisual } from './AssetVisual';
+import { BossFinaleDecision } from './BossFinaleDecision';
 import { audioEngine } from '../utils/audioEngine';
 
 interface HalisaBossArenaProps {
   squad: Record<SquadMemberId, SquadMemberState>;
   initialBattery: number;
-  onVictory: (remainingBattery: number) => void;
+  ammo: number;
+  hasShotRealFriend: boolean;
+  initialStage?: 'defend' | 'decision';
+  onUnlockAchievement?: (id: AchievementId) => void;
+  onVictory: (result: BossFinaleResult) => void;
   onDefeat: () => void;
 }
 
-type BossPhaseState = 'defend' | 'counter' | 'fallen' | 'rising';
+type BossPhaseState = 'defend' | 'counter' | 'fallen' | 'rising' | 'finale_decision';
 
 interface Bullet {
   id: number;
@@ -44,6 +54,10 @@ const PLAYER_R = 7;
 export const HalisaBossArena: React.FC<HalisaBossArenaProps> = ({
   squad,
   initialBattery,
+  ammo,
+  hasShotRealFriend,
+  initialStage = 'defend',
+  onUnlockAchievement,
   onVictory,
   onDefeat,
 }) => {
@@ -61,8 +75,11 @@ export const HalisaBossArena: React.FC<HalisaBossArenaProps> = ({
     [sefaHelps]
   );
 
-  const [phase, setPhase] = useState<1 | 2 | 3>(1);
-  const [phaseState, setPhaseState] = useState<BossPhaseState>('defend');
+  const [phase, setPhase] = useState<1 | 2 | 3>(initialStage === 'decision' ? 3 : 1);
+  const [phaseState, setPhaseState] = useState<BossPhaseState>(
+    initialStage === 'decision' ? 'finale_decision' : 'defend'
+  );
+  const [hudFadingOut, setHudFadingOut] = useState(initialStage === 'decision');
   const [hp, setHp] = useState<number>(() => Math.max(45, Math.round(initialBattery)));
   const [bpm, setBpm] = useState<number>(138);
   const [timeLeft, setTimeLeft] = useState<number>(defenseDuration);
@@ -87,8 +104,10 @@ export const HalisaBossArena: React.FC<HalisaBossArenaProps> = ({
   const bulletsRef = useRef<Bullet[]>([]);
   const nextBulletIdRef = useRef(1);
   const hpRef = useRef(Math.max(45, Math.round(initialBattery)));
-  const phaseRef = useRef<1 | 2 | 3>(1);
-  const phaseStateRef = useRef<BossPhaseState>('defend');
+  const phaseRef = useRef<1 | 2 | 3>(initialStage === 'decision' ? 3 : 1);
+  const phaseStateRef = useRef<BossPhaseState>(
+    initialStage === 'decision' ? 'finale_decision' : 'defend'
+  );
   const shieldReadyRef = useRef<boolean>(ebubekirHelps);
   const slowTimerRef = useRef<number>(0);
   const keremTriggeredRef = useRef<boolean>(false);
@@ -151,17 +170,25 @@ export const HalisaBossArena: React.FC<HalisaBossArenaProps> = ({
     // 0.2s pure white screen flash
     window.setTimeout(() => {
       setWhiteFlash(false);
+      if (phaseRef.current >= 3) {
+        // 3rd flash landed -> smoothly silence & fade out ALL combat HUD
+        setHudFadingOut(true);
+      }
     }, 200);
 
-    // 2.0s fallen duration -> red glitch rise -> next phase or victory!
+    if (phaseRef.current >= 3) {
+      // Transition cleanly into HUD-less 3-choice emotional finale
+      window.setTimeout(() => {
+        if (endedRef.current) return;
+        setPhaseState('finale_decision');
+        phaseStateRef.current = 'finale_decision';
+      }, 950);
+      return;
+    }
+
+    // 2.0s fallen duration -> red glitch rise -> next phase!
     window.setTimeout(() => {
       if (endedRef.current) return;
-      if (phaseRef.current >= 3) {
-        endedRef.current = true;
-        audioEngine.playMorningBell();
-        onVictory(Math.max(12, Math.round(hpRef.current)));
-        return;
-      }
 
       audioEngine.playStaticGlitch();
       setPhaseState('rising');
@@ -177,7 +204,7 @@ export const HalisaBossArena: React.FC<HalisaBossArenaProps> = ({
         phaseStateRef.current = 'defend';
       }, 650);
     }, 2000);
-  }, [onVictory]);
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -700,8 +727,31 @@ export const HalisaBossArena: React.FC<HalisaBossArenaProps> = ({
       </div>
       <div className="fixed inset-0 vhs-scanlines pointer-events-none opacity-55" />
 
-      {/* Top Boss Telemetry Bar (h-10 shrink-0) */}
-      <header className="relative z-20 h-10 shrink-0 px-3 bg-zinc-950/95 border-b border-red-900/80 flex items-center justify-between gap-2 font-mono-tech text-[10px] sm:text-xs">
+      {/* HUD-less Cinematic 3-Option Emotional Finale after 3rd Projector Flash */}
+      {phaseState === 'finale_decision' && (
+        <BossFinaleDecision
+          ammo={ammo}
+          hasShotRealFriend={hasShotRealFriend}
+          onUnlockAchievement={onUnlockAchievement}
+          onComplete={(choice, ammoSpent) => {
+            if (endedRef.current) return;
+            endedRef.current = true;
+            onVictory({
+              choice,
+              remainingBattery: Math.max(12, Math.round(hpRef.current)),
+              ammoSpent,
+            });
+          }}
+        />
+      )}
+
+      {/* Top Boss Telemetry Bar (h-10 shrink-0) — smoothly fades out after 3rd flash */}
+      {phaseState !== 'finale_decision' && (
+        <header
+          className={`relative z-20 h-10 shrink-0 px-3 bg-zinc-950/95 border-b border-red-900/80 flex items-center justify-between gap-2 font-mono-tech text-[10px] sm:text-xs transition-opacity duration-700 ${
+            hudFadingOut ? 'opacity-0 pointer-events-none' : 'opacity-100'
+          }`}
+        >
         <div className="flex items-center gap-2 text-red-300 font-bold">
           <Skull className="w-3.5 h-3.5 text-red-500" />
           <span data-testid="boss-phase-label">
@@ -748,9 +798,15 @@ export const HalisaBossArena: React.FC<HalisaBossArenaProps> = ({
           </div>
         </div>
       </header>
+      )}
 
-      {/* Main 3-Column Landscape Boss Arena */}
-      <div className="relative z-20 flex-1 min-h-0 flex items-stretch justify-between gap-2 sm:gap-3 px-2.5 sm:px-4 py-2 overflow-hidden">
+      {/* Main 3-Column Landscape Boss Arena — smoothly fades out after 3rd flash */}
+      {phaseState !== 'finale_decision' && (
+        <div
+          className={`relative z-20 flex-1 min-h-0 flex items-stretch justify-between gap-2 sm:gap-3 px-2.5 sm:px-4 py-2 overflow-hidden transition-opacity duration-700 ${
+            hudFadingOut ? 'opacity-0 pointer-events-none' : 'opacity-100'
+          }`}
+        >
         {/* LEFT COLUMN: Squad Assist Status + Mandatory Bottom-Left Virtual Joystick */}
         <div className="w-[148px] sm:w-[184px] shrink-0 flex flex-col justify-between py-1">
           {/* Active Survivor Assists */}
@@ -922,6 +978,7 @@ export const HalisaBossArena: React.FC<HalisaBossArenaProps> = ({
           </div>
         </div>
       </div>
+      )}
     </div>
   );
 };

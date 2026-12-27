@@ -821,3 +821,26 @@ export function isTimingBarInSweetSpot(cursorPct: number, phase = 1): boolean {
   const { min, max } = getTimingSweetSpot(phase);
   return cursorPct >= min && cursorPct <= max;
 }
+
+/** Sorgulamada nadir %15 Afşin QTE hamlesi (gerçek arkadaşlarda ASLA tetiklenmez) */
+export function shouldTriggerMimicQte(
+  isMimic: boolean,
+  rng: Rng = Math.random
+): boolean {
+  if (!isMimic) return false;
+  return rng() < 0.15;
+}
+
+/** QTE [ATEŞ!] butonu için güvenli ekran koordinatları (X: %20-%80, Y: %22-%75) */
+export function generateQtePosition(rng: Rng = Math.random): {
+  xPct: number;
+  yPct: number;
+} {
+  const xPct = 20 + rng() * 60;
+  const yPct = 22 + rng() * 53;
+  return {
+    xPct: Math.round(xPct * 10) / 10,
+    yPct: Math.round(yPct * 10) / 10,
+  };
+}
+

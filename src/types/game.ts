@@ -287,3 +287,28 @@ export interface EndingDefinition {
   accent: 'gold' | 'slate' | 'crimson' | 'blood' | 'cyan';
   unlockHint: string;
 }
+
+export type AchievementId =
+  | 'tetik_parmagi'
+  | 'gercek_merhamet'
+  | 'sogukkanli'
+  | 'sifir_bpm';
+
+export interface UnlockedAchievement {
+  id: AchievementId;
+  title: string;
+  unlockedAt: string;
+}
+
+export type BossFinaleChoice =
+  | 'forgive_pacifist'
+  | 'forgive_bitter'
+  | 'shoot_kill'
+  | 'flee';
+
+export interface BossFinaleResult {
+  choice: BossFinaleChoice;
+  remainingBattery: number;
+  ammoSpent: number;
+}
+

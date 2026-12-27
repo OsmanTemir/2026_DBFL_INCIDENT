@@ -727,6 +727,68 @@ class AudioEngine {
     clink.start(now + 1.48);
     clink.stop(now + 1.68);
   }
+
+  /** Boş şarjör kuru metalik tetik ("tık") sesi */
+  public playEmptyTriggerClick(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(2450, now);
+    osc.frequency.exponentialRampToValueAtTime(520, now + 0.032);
+
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.22, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.038);
+
+    osc.connect(g);
+    g.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.042);
+
+    const snap = ctx.createBufferSource();
+    snap.buffer = this.createNoiseBuffer(ctx, 0.035);
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.setValueAtTime(2600, now);
+
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0.18, now);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.03);
+
+    snap.connect(hp);
+    hp.connect(ng);
+    ng.connect(ctx.destination);
+    snap.start(now);
+  }
+
+  /** Başarım açıldığında çalan zarif koyu-atmosferik bildirim sesi */
+  public playAchievementChime(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const notes = [587.33, 880, 1174.66]; // D5 -> A5 -> D6
+    notes.forEach((hz, idx) => {
+      const start = now + idx * 0.085;
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(hz, start);
+
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, start);
+      g.gain.linearRampToValueAtTime(0.075, start + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.001, start + 0.42);
+
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.45);
+    });
+  }
 }
 
 export const audioEngine = new AudioEngine();
+

@@ -8,6 +8,7 @@ import {
 } from './data/storyData';
 import {
   buildCalmHumanMoment,
+  buildFriendlyFireReaction,
   buildPingSearchingReplies,
   buildSameRoomBanter,
   CONFRONTATION_FORGIVE_LINES,
@@ -23,8 +24,11 @@ import {
   PING_SAME_ROOM_REPLIES,
 } from './data/confrontationData';
 import type {
+  AchievementId,
   ActiveRescueMission,
   AfsinEncounterState,
+  BossFinaleChoice,
+  BossFinaleResult,
   ConfrontationState,
   ConfrontationTargetId,
   DialogueSession,
@@ -74,6 +78,7 @@ import {
   recordEndingUnlocked,
   writeSave,
 } from './utils/storage';
+import { unlockAchievement } from './utils/achievements';
 import { audioEngine } from './utils/audioEngine';
 import { MainMenu } from './components/MainMenu';
 import { IntroSequence } from './components/IntroSequence';
@@ -89,7 +94,11 @@ import { TimelineCodeModal } from './components/TimelineCodeModal';
 import { SuspiciousDoorModal } from './components/SuspiciousDoorModal';
 import { WirePuzzleModal } from './components/WirePuzzleModal';
 import { FlatlineBannerOverlay } from './components/FlatlineBannerOverlay';
-import { ConfrontationOverlay } from './components/ConfrontationOverlay';
+import {
+  ConfrontationOverlay,
+  type ConfrontationShotOutcome,
+} from './components/ConfrontationOverlay';
+import { AchievementToast } from './components/AchievementToast';
 import { EndingScreen } from './components/EndingScreen';
 import { ArchiveModal, PauseModal } from './components/ArchiveAndPauseModals';
 import { RotateDeviceGuard } from './components/RotateDeviceGuard';
@@ -125,12 +134,34 @@ export default function App() {
   const [pingCooldownSec, setPingCooldownSec] = useState(0);
   const [pingToast, setPingToast] = useState<PingToast | null>(null);
   const [activeEnding, setActiveEnding] = useState<EndingId | null>(null);
+  const [activeBossChoice, setActiveBossChoice] = useState<BossFinaleChoice | null>(null);
   const [endingSnapshot, setEndingSnapshot] = useState<SaveState | null>(null);
   const [hallucinationText, setHallucinationText] = useState<string | null>(null);
+  const [activeAchievementToast, setActiveAchievementToast] =
+    useState<AchievementId | null>(null);
+  const [forceQteMode, setForceQteMode] = useState(false);
+  const [bossInitialStage, setBossInitialStage] = useState<'defend' | 'decision'>(
+    'defend'
+  );
 
   const lastRoamingCheckRef = useRef<number>(0);
   const flatlineTimersRef = useRef<number[]>([]);
   const appTimersRef = useRef<number[]>([]);
+  const achievementTimerRef = useRef<number | null>(null);
+
+  const handleUnlockAchievement = useCallback((id: AchievementId) => {
+    const res = unlockAchievement(id);
+    if (!res.unlocked) return;
+    audioEngine.playAchievementChime();
+    if (achievementTimerRef.current !== null) {
+      window.clearTimeout(achievementTimerRef.current);
+    }
+    setActiveAchievementToast(id);
+    achievementTimerRef.current = window.setTimeout(() => {
+      setActiveAchievementToast(null);
+      achievementTimerRef.current = null;
+    }, 3550);
+  }, []);
 
   const scheduleAppTimer = useCallback((fn: () => void, ms: number): number => {
     const id = window.setTimeout(() => {
@@ -153,6 +184,10 @@ export default function App() {
       flatlineTimersRef.current = [];
       appTimersRef.current.forEach((id) => window.clearTimeout(id));
       appTimersRef.current = [];
+      if (achievementTimerRef.current !== null) {
+        window.clearTimeout(achievementTimerRef.current);
+        achievementTimerRef.current = null;
+      }
     };
   }, []);
 
@@ -177,7 +212,11 @@ export default function App() {
   }, []);
 
   const triggerEnding = useCallback(
-    (endingId: EndingId, snapshot: SaveState) => {
+    (
+      endingId: EndingId,
+      snapshot: SaveState,
+      bossChoice: BossFinaleChoice | null = null
+    ) => {
       clearFlatlineTimers();
       clearAllAppTimers();
       const updatedMeta = recordEndingUnlocked(endingId);
@@ -195,7 +234,9 @@ export default function App() {
       setPingCooldownSec(0);
       setTerminalOpen(false);
       setHallucinationText(null);
+      setBossInitialStage('defend');
       setEndingSnapshot(snapshot);
+      setActiveBossChoice(bossChoice);
       setActiveEnding(endingId);
       setScreen('gameover');
     },
@@ -290,6 +331,8 @@ export default function App() {
     setTerminalOpen(false);
     setHallucinationText(null);
     setActiveEnding(null);
+    setActiveBossChoice(null);
+    setBossInitialStage('defend');
     setEndingSnapshot(null);
     setPendingSetup({ codes, offeredPasswords });
     setScreen('intro');
@@ -338,8 +381,17 @@ export default function App() {
       }
 
       if (params.get('boss') === '1') {
+        const ammoParam = params.get('ammo');
+        const parsedAmmo =
+          ammoParam !== null ? Math.max(0, Math.min(2, Number(ammoParam) || 0)) : initial.ammo;
+        const paranoiaParam = params.get('paranoia') === '1';
+        if (params.get('bossStage') === 'decision') {
+          setBossInitialStage('decision');
+        }
         initial = {
           ...initial,
+          ammo: parsedAmmo,
+          paranoiaMode: paranoiaParam || initial.paranoiaMode,
           currentView: 'scene',
           currentScene: 'halisaha',
           blackBoxes: ['box_01', 'box_02', 'box_03', 'box_04', 'box_05'],
@@ -361,6 +413,9 @@ export default function App() {
         confrontParam === 'sefa'
       ) {
         const isMimicParam = params.get('mimic') === '1';
+        const qteParam = params.get('qte') === '1';
+        setForceQteMode(qteParam);
+        const remoteParam = params.get('remote') === '1';
         initial = {
           ...initial,
           currentView: 'scene',
@@ -375,13 +430,72 @@ export default function App() {
               locationPin: 'pansiyon',
               locationScene: 'koridor',
             },
-            [confrontParam]: {
-              ...initial.squad[confrontParam],
-              alive: true,
-              locationLabel: SCENES.koridor.title,
-              locationPin: 'pansiyon',
-              locationScene: 'koridor',
-            },
+            kerem:
+              confrontParam === 'kerem'
+                ? {
+                    ...initial.squad.kerem,
+                    alive: true,
+                    locationLabel: SCENES.koridor.title,
+                    locationPin: 'pansiyon',
+                    locationScene: 'koridor',
+                  }
+                : remoteParam
+                  ? {
+                      ...initial.squad.kerem,
+                      locationLabel: 'Okul Bahçesi',
+                      locationPin: 'bahce',
+                      locationScene: 'bahce',
+                    }
+                  : {
+                      ...initial.squad.kerem,
+                      locationLabel: SCENES.koridor.title,
+                      locationPin: 'pansiyon',
+                      locationScene: 'koridor',
+                    },
+            ebubekir:
+              confrontParam === 'ebubekir'
+                ? {
+                    ...initial.squad.ebubekir,
+                    alive: true,
+                    locationLabel: SCENES.koridor.title,
+                    locationPin: 'pansiyon',
+                    locationScene: 'koridor',
+                  }
+                : remoteParam
+                  ? {
+                      ...initial.squad.ebubekir,
+                      locationLabel: 'Konferans Sahnesi',
+                      locationPin: 'konferans_sahne',
+                      locationScene: 'konferans_sahne',
+                    }
+                  : {
+                      ...initial.squad.ebubekir,
+                      locationLabel: SCENES.koridor.title,
+                      locationPin: 'pansiyon',
+                      locationScene: 'koridor',
+                    },
+            sefa:
+              confrontParam === 'sefa'
+                ? {
+                    ...initial.squad.sefa,
+                    alive: true,
+                    locationLabel: SCENES.koridor.title,
+                    locationPin: 'pansiyon',
+                    locationScene: 'koridor',
+                  }
+                : remoteParam
+                  ? {
+                      ...initial.squad.sefa,
+                      locationLabel: 'Halı Saha',
+                      locationPin: 'halisaha',
+                      locationScene: 'halisaha',
+                    }
+                  : {
+                      ...initial.squad.sefa,
+                      locationLabel: SCENES.koridor.title,
+                      locationPin: 'pansiyon',
+                      locationScene: 'koridor',
+                    },
           },
         };
         setConfrontation({
@@ -2085,14 +2199,47 @@ export default function App() {
   }, [confrontation, state, commitState]);
 
   const handleConfrontShotResult = useCallback(
-    (outcome: 'mimic' | 'real') => {
+    (outcome: ConfrontationShotOutcome) => {
       if (!confrontation || !state) return;
       const { targetId } = confrontation;
       const member = state.squad[targetId];
       setConfrontation(null);
+      setForceQteMode(false);
 
-      if (outcome === 'mimic') {
-        // Senaryo 1: Taklitçi yok edildi, tehdit düştü, 3 sn sonra gerçek arkadaş telsizden bağlanır!
+      if (outcome === 'mimic_qte_fail') {
+        // Nadir QTE başarısız: Afşin silahı savurdu, 1 mermi boşa gitti, nabız fırladı ve karanlığa kaçtı
+        commitState((prev) => ({
+          ...prev,
+          ammo: Math.max(0, prev.ammo - 1),
+          cloneInfiltrated: false,
+          infiltratorId: null,
+          afsinLocation: pickNextAfsinBuilding(prev.afsinLocation),
+          squad: {
+            ...prev.squad,
+            osman: {
+              ...prev.squad.osman,
+              bpm: clampBpm(prev.squad.osman.bpm + 38),
+            },
+          },
+        }));
+
+        setDialogue({
+          lines: [
+            {
+              speaker: 'osman',
+              speakerName: 'OSMAN',
+              portrait: '/profil_osman.jpg',
+              text: 'Lanet olsun! Üzerime atlayıp silahı savurdu... 1 mermi boşa gitti ve karanlığın içine kaçıp kayboldu!',
+              emotion: 'panic',
+            },
+          ],
+          currentIndex: 0,
+        });
+        return;
+      }
+
+      if (outcome === 'mimic' || outcome === 'mimic_qte_win') {
+        // Senaryo 1: Taklitçi yok edildi (normal veya QTE refleks atışı), 3 sn sonra gerçek arkadaş bağlanır
         commitState((prev) => ({
           ...prev,
           ammo: Math.max(0, prev.ammo - 1),
@@ -2133,7 +2280,9 @@ export default function App() {
         return;
       }
 
-      // Senaryo 2: Gerçek arkadaş vuruldu -> kalıcı ölü (0 BPM), 2.5 sn sonra panik telsiz + tüm güven -50 + Paranoya Modu
+      // Senaryo 2: Gerçek arkadaş vuruldu -> kalıcı ölü (0 BPM), "0 BPM" başarımı, konuma duyarlı panik/şok tepkisi + tüm güven -50 + Paranoya Modu
+      handleUnlockAchievement('sifir_bpm');
+
       commitState((prev) => {
         const nextSquad = { ...prev.squad };
         nextSquad[targetId] = {
@@ -2157,10 +2306,8 @@ export default function App() {
       scheduleAppTimer(() => {
         commitState((prev) => {
           const nextSquad = { ...prev.squad };
-          const survivors: SquadMemberId[] = [];
           (['kerem', 'ebubekir', 'sefa'] as SquadMemberId[]).forEach((id) => {
             if (id !== targetId && nextSquad[id].alive) {
-              survivors.push(id);
               nextSquad[id] = {
                 ...nextSquad[id],
                 trust: adjustTrust(nextSquad[id].trust, -50),
@@ -2168,29 +2315,26 @@ export default function App() {
               };
             }
           });
-          if (survivors.length > 0) {
-            const speakerId = survivors[0];
-            const speakerMember = nextSquad[speakerId];
-            audioEngine.playRadioOpen();
+
+          const nextState: SaveState = { ...prev, squad: nextSquad };
+          const sameRoomIds = getCompanionsInRoom(nextState);
+          const reaction = buildFriendlyFireReaction(nextState, targetId, sameRoomIds);
+          if (reaction) {
+            if (reaction.inSameRoom) {
+              audioEngine.playSpeechBlip(reaction.speakerId, 'panic', false);
+            } else {
+              audioEngine.playRadioOpen();
+            }
             setDialogue({
-              lines: [
-                {
-                  speaker: speakerId,
-                  speakerName: `${speakerMember.name.toUpperCase()} (TELSİZ · PANİK)`,
-                  portrait: speakerMember.portrait,
-                  text: `Osman o silah sesi neydi?! ${member.name}'in nabzı 0'a düştü! Ne yaptın sen?!`,
-                  emotion: 'panic',
-                  isRadioTransmission: true,
-                },
-              ],
+              lines: [reaction.line],
               currentIndex: 0,
             });
           }
-          return { ...prev, squad: nextSquad };
+          return nextState;
         });
       }, 2500);
     },
-    [confrontation, state, commitState, scheduleAppTimer]
+    [confrontation, state, commitState, scheduleAppTimer, handleUnlockAchievement]
   );
 
   // Radio Crisis handlers (Realistic 3-Choice Rescue System)
@@ -2555,11 +2699,75 @@ export default function App() {
     });
   }, [state, commitState]);
 
+  // Halı Saha 3-Option Boss Finale Victory Handler
+  const handleBossFinaleVictory = useCallback(
+    (result: BossFinaleResult) => {
+      if (!state) return;
+      setEncounter(null);
+      setBossInitialStage('defend');
+
+      const nextBattery = Math.max(0, Math.min(100, result.remainingBattery));
+      const updatedState: SaveState = {
+        ...state,
+        battery: nextBattery,
+        ammo: Math.max(0, state.ammo - result.ammoSpent),
+        encountersSurvived: state.encountersSurvived + 1,
+        afsinLocation: pickNextAfsinBuilding(state.afsinLocation),
+        minutesSinceMidnight: 360,
+      };
+      setState(updatedState);
+      writeSave(updatedState);
+
+      if (updatedState.cloneInfiltrated) {
+        const infiltrator = updatedState.infiltratorId ?? 'kerem';
+        const glitchedState: SaveState = {
+          ...updatedState,
+          minutesSinceMidnight: 355,
+          squad: {
+            ...updatedState.squad,
+            [infiltrator]: {
+              ...updatedState.squad[infiltrator],
+              isMimicRevealed: true,
+            },
+          },
+        };
+        setState(glitchedState);
+        audioEngine.playStaticGlitch();
+        setDialogue({
+          lines: [
+            {
+              speaker: infiltrator,
+              speakerName: `${glitchedState.squad[infiltrator].name.toUpperCase()} (GERÇEK TELSİZ · 05:55)`,
+              portrait: glitchedState.squad[infiltrator].portrait,
+              text: 'OSMAN! BENİ DUYUYOR MUSUN?! YANINDAKİ BEN DEĞİLİM, SAKIN ARKANA BAKMA!',
+              emotion: 'panic',
+              isRadioTransmission: true,
+            },
+            {
+              speaker: 'afsin',
+              speakerName: 'AFŞİN',
+              portrait: '/afsin_yakin.png',
+              text: 'Çok geç Osman... Saat 05:55. Zile beş dakika vardı.',
+              emotion: 'glitch',
+              isMimicVoice: true,
+            },
+          ],
+          currentIndex: 0,
+          onCompleteAction: 'finish_betrayal_ending',
+        });
+        return;
+      }
+
+      const resolved = resolveEnding({ state: updatedState });
+      triggerEnding(resolved, updatedState, result.choice);
+    },
+    [state, triggerEnding]
+  );
+
   // Afşin encounter / Boss Arena outcome handlers
   const handleEncounterSurvive = useCallback(
     (batteryOrRemaining: number, isRemainingBattery = false) => {
       if (!encounter || !state) return;
-      const ctx = encounter.context;
       const encType = encounter.type;
       setEncounter(null);
 
@@ -2578,55 +2786,6 @@ export default function App() {
 
       if (nextBattery <= 0) {
         triggerEnding('signal_lost', updatedState);
-        return;
-      }
-
-      if (ctx === 'halisaha') {
-        if (updatedState.cloneInfiltrated) {
-          const infiltrator = updatedState.infiltratorId ?? 'kerem';
-          const glitchedState: SaveState = {
-            ...updatedState,
-            minutesSinceMidnight: 355,
-            squad: {
-              ...updatedState.squad,
-              [infiltrator]: {
-                ...updatedState.squad[infiltrator],
-                isMimicRevealed: true,
-              },
-            },
-          };
-          setState(glitchedState);
-          audioEngine.playStaticGlitch();
-          setDialogue({
-            lines: [
-              {
-                speaker: infiltrator,
-                speakerName: `${glitchedState.squad[infiltrator].name.toUpperCase()} (GERÇEK TELSİZ · 05:55)`,
-                portrait: glitchedState.squad[infiltrator].portrait,
-                text: 'OSMAN! BENİ DUYUYOR MUSUN?! YANINDAKİ BEN DEĞİLİM, SAKIN ARKANA BAKMA!',
-                emotion: 'panic',
-                isRadioTransmission: true,
-              },
-              {
-                speaker: 'afsin',
-                speakerName: 'AFŞİN',
-                portrait: '/afsin_yakin.png',
-                text: 'Çok geç Osman... Saat 05:55. Zile beş dakika vardı.',
-                emotion: 'glitch',
-                isMimicVoice: true,
-              },
-            ],
-            currentIndex: 0,
-            onCompleteAction: 'finish_betrayal_ending',
-          });
-        } else {
-          const dawnState: SaveState = {
-            ...updatedState,
-            minutesSinceMidnight: 360,
-          };
-          const resolved = resolveEnding({ state: dawnState });
-          triggerEnding(resolved, dawnState);
-        }
         return;
       }
 
@@ -2813,7 +2972,7 @@ export default function App() {
             </div>
           </div>
 
-          {/* Undertale Dialogue Box */}
+          {/* Undertale Dialogue Box — strictly aligned right of EKİP TELEMETRİ sidebar */}
           {dialogue &&
             !radioCrisis &&
             !encounter &&
@@ -2822,6 +2981,7 @@ export default function App() {
             !confrontation &&
             !terminalOpen && (
               <DialogueBox
+                avoidSidebar
                 line={dialogue.lines[dialogue.currentIndex]}
                 choices={
                   dialogue.currentIndex === dialogue.lines.length - 1
@@ -2875,7 +3035,7 @@ export default function App() {
           {/* Live 168 -> 0 BPM Radio Death Trauma Overlay */}
           {flatlineEvent && <FlatlineBannerOverlay event={flatlineEvent} />}
 
-          {/* Clone Confrontation Overlay (SORGULA / BAĞIŞLA / SIK) */}
+          {/* Clone Confrontation Overlay (SORGULA / BAĞIŞLA / SIK + Rare 15% QTE) */}
           {confrontation && (
             <ConfrontationOverlay
               confrontation={confrontation}
@@ -2883,6 +3043,8 @@ export default function App() {
               ammo={state.ammo}
               codes={state.codes}
               paranoiaMode={state.paranoiaMode}
+              forceQte={forceQteMode}
+              onUnlockAchievement={handleUnlockAchievement}
               onForgive={handleConfrontForgive}
               onShotResult={handleConfrontShotResult}
             />
@@ -2898,12 +3060,16 @@ export default function App() {
             />
           )}
 
-          {/* Cinematic 3-Phase Undertale-Style Halı Saha Boss Arena */}
+          {/* Cinematic 3-Phase Undertale-Style Halı Saha Boss Arena + 3-Option Emotional Finale */}
           {encounter && encounter.type === 'boss' && (
             <HalisaBossArena
               squad={state.squad}
               initialBattery={state.battery}
-              onVictory={(remBattery) => handleEncounterSurvive(remBattery, true)}
+              ammo={state.ammo}
+              hasShotRealFriend={state.paranoiaMode}
+              initialStage={bossInitialStage}
+              onUnlockAchievement={handleUnlockAchievement}
+              onVictory={handleBossFinaleVictory}
               onDefeat={handleEncounterCaught}
             />
           )}
@@ -2935,10 +3101,14 @@ export default function App() {
           endingId={activeEnding}
           finalState={endingSnapshot}
           meta={meta}
+          bossChoice={activeBossChoice}
           onPlayAgain={startNewRun}
           onMainMenu={() => setScreen('title')}
         />
       )}
+
+      {/* Non-Blocking Doors / Steam Style Achievement Toast */}
+      <AchievementToast achievementId={activeAchievementToast} />
     </div>
   );
 }

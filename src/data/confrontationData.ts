@@ -479,3 +479,87 @@ export function buildCalmHumanMoment(
 
   return null;
 }
+
+/** Gerçek arkadaş vurulduğunda AYNI ODADAKİ arkadaşların yüz yüze şok replikleri (TELSİZ yazmaz!) */
+export const FRIENDLY_FIRE_SAME_ROOM_LINES: Array<(victimName: string) => string> = [
+  () => 'OSMAN NE YAPTIN?! GÖZÜMÜN ÖNÜNDE VURDUN ONU!',
+  () => 'Geri dur benden! Aklını mı yitirdin sen?!',
+  () => 'O bizim arkadaşımızdı... Ellerin titriyor, indir o silahı!',
+  (victim) => `Delirdin mi?! ${victim} gerçekten bizdendi, ne yaptın?!`,
+  () => 'Yaklaşma bana! Sırada ben mi varım?!',
+];
+
+/** Gerçek arkadaş vurulduğunda BAŞKA ODADAKİ/BİNADAKİ arkadaşların TELSİZ·PANİK replikleri */
+export const FRIENDLY_FIRE_REMOTE_RADIO_LINES: Array<(victimName: string) => string> = [
+  () => 'Osman! Bulunduğun yerden silah sesi geldi, ne oluyor orada?!',
+  (victim) =>
+    `Telemetri ekranı kıpkırmızı oldu, ${victim}'ın nabzı sıfırlandı! Kimi vurdun?!`,
+  () => 'Telsizde patlama sesi yankılandı, orada neler dönüyor cevap ver!',
+  (victim) =>
+    `Sinyal koptu! ${victim} düştü, Afşin mi saldırdı yoksa sen mi sıktın?!`,
+  () => 'Osman hemen cevap ver! O kurşun sesi kime gitti?!',
+];
+
+export interface FriendlyFireReactionResult {
+  speakerId: SquadMemberId;
+  inSameRoom: boolean;
+  line: DialogueLine;
+}
+
+/**
+ * Gerçek arkadaş vurulduğunda sağ kalanlardan (vurulan hariç) konuma duyarlı tepki üretir:
+ * - Aynı odada sağ kalan varsa öncelik ondadır -> başlıkta "TELSİZ" yazmaz (ŞOK/PANİK).
+ * - Başka odada/binadaysa -> başlıkta "TELSİZ · PANİK" yazar.
+ */
+export function buildFriendlyFireReaction(
+  state: SaveState,
+  victimId: SquadMemberId,
+  sameRoomIds: SquadMemberId[],
+  rng: () => number = Math.random
+): FriendlyFireReactionResult | null {
+  const victimName = state.squad[victimId]?.name ?? 'Arkadaşın';
+  const aliveOthers = (['kerem', 'ebubekir', 'sefa'] as SquadMemberId[]).filter(
+    (id) => id !== victimId && state.squad[id].alive
+  );
+  if (aliveOthers.length === 0) return null;
+
+  const sameRoomSurvivors = aliveOthers.filter((id) => sameRoomIds.includes(id));
+  const pick = <T,>(arr: T[]): T =>
+    arr[Math.min(arr.length - 1, Math.floor(rng() * arr.length))];
+
+  if (sameRoomSurvivors.length > 0) {
+    const speakerId = pick(sameRoomSurvivors);
+    const speaker = state.squad[speakerId];
+    const tag = rng() < 0.5 ? 'ŞOK' : 'PANİK';
+    const textFn = pick(FRIENDLY_FIRE_SAME_ROOM_LINES);
+    return {
+      speakerId,
+      inSameRoom: true,
+      line: {
+        speaker: speakerId,
+        speakerName: `${speaker.name.toUpperCase()} · ${tag}`,
+        portrait: speaker.portrait,
+        text: textFn(victimName),
+        emotion: 'panic',
+        isRadioTransmission: false,
+      },
+    };
+  }
+
+  const speakerId = pick(aliveOthers);
+  const speaker = state.squad[speakerId];
+  const textFn = pick(FRIENDLY_FIRE_REMOTE_RADIO_LINES);
+  return {
+    speakerId,
+    inSameRoom: false,
+    line: {
+      speaker: speakerId,
+      speakerName: `${speaker.name.toUpperCase()} · TELSİZ · PANİK`,
+      portrait: speaker.portrait,
+      text: textFn(victimName),
+      emotion: 'panic',
+      isRadioTransmission: true,
+    },
+  };
+}
+

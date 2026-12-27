@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Eye, Flashlight, Hand, KeyRound, ShieldOff, Crosshair } from 'lucide-react';
 import type {
+  AchievementId,
   ConfrontationState,
   DynamicMatchCodes,
   EmotionMode,
@@ -12,8 +13,18 @@ import {
   CONFRONTATION_PARANOIA_OPENING,
   type InterrogationTestId,
 } from '../data/confrontationData';
-import { getConfrontationSpritePath } from '../game/engine';
+import {
+  generateQtePosition,
+  getConfrontationSpritePath,
+  shouldTriggerMimicQte,
+} from '../game/engine';
 import { audioEngine } from '../utils/audioEngine';
+
+export type ConfrontationShotOutcome =
+  | 'mimic'
+  | 'real'
+  | 'mimic_qte_win'
+  | 'mimic_qte_fail';
 
 interface ConfrontationOverlayProps {
   confrontation: ConfrontationState;
@@ -21,8 +32,10 @@ interface ConfrontationOverlayProps {
   ammo: number;
   codes: DynamicMatchCodes;
   paranoiaMode: boolean;
+  forceQte?: boolean;
+  onUnlockAchievement?: (id: AchievementId) => void;
   onForgive: () => void;
-  onShotResult: (outcome: 'mimic' | 'real') => void;
+  onShotResult: (outcome: ConfrontationShotOutcome) => void;
 }
 
 type ConfrontStage = 'opening' | 'interrogate' | 'forgiving' | 'firing';
@@ -31,7 +44,9 @@ type BlastOverlayMode =
   | 'none'
   | 'white_flash'
   | 'dark_silence'
-  | 'mimic_glitch';
+  | 'mimic_glitch'
+  | 'qte_fail_crimson';
+type QtePhase = 'idle' | 'active' | 'won' | 'failed';
 
 export const ConfrontationOverlay: React.FC<ConfrontationOverlayProps> = ({
   confrontation,
@@ -39,6 +54,8 @@ export const ConfrontationOverlay: React.FC<ConfrontationOverlayProps> = ({
   ammo,
   codes,
   paranoiaMode,
+  forceQte = false,
+  onUnlockAchievement,
   onForgive,
   onShotResult,
 }) => {
@@ -71,10 +88,18 @@ export const ConfrontationOverlay: React.FC<ConfrontationOverlayProps> = ({
   const [showMimicFlashSprite, setShowMimicFlashSprite] = useState(false);
   const [hideCharacter, setHideCharacter] = useState(false);
 
+  // Rare 15% Afşin QTE ambush state (mimic only)
+  const [qtePhase, setQtePhase] = useState<QtePhase>('idle');
+  const [qtePos, setQtePos] = useState<{ xPct: number; yPct: number }>({ xPct: 50, yPct: 48 });
+  const [qteFlashGlitch, setQteFlashGlitch] = useState(false);
+
   // Refs for millisecond sync, single-trigger lock, and complete cleanup
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const timersRef = useRef<number[]>([]);
   const hasTriggeredRef = useRef(false);
+  const qteTriggeredRef = useRef(false);
+  const qteResolvedRef = useRef(false);
+  const qteFailTimerRef = useRef<number | null>(null);
   const usedFallbackAudioRef = useRef(false);
   const mountedRef = useRef(true);
 
@@ -90,6 +115,10 @@ export const ConfrontationOverlay: React.FC<ConfrontationOverlayProps> = ({
   const clearAllTimers = useCallback(() => {
     timersRef.current.forEach((id) => window.clearTimeout(id));
     timersRef.current = [];
+    if (qteFailTimerRef.current !== null) {
+      window.clearTimeout(qteFailTimerRef.current);
+      qteFailTimerRef.current = null;
+    }
   }, []);
 
   // Preload /silah_sesi.mp3 immediately when confrontation opens (zero Android WebView latency)
@@ -182,6 +211,106 @@ export const ConfrontationOverlay: React.FC<ConfrontationOverlayProps> = ({
     }, 300);
   };
 
+  // QTE Failed (0.95s window expired): Afşin knocks weapon aside, 1 bullet wasted, flees into darkness
+  const resolveQteFail = useCallback(() => {
+    if (qteResolvedRef.current) return;
+    qteResolvedRef.current = true;
+    if (qteFailTimerRef.current !== null) {
+      window.clearTimeout(qteFailTimerRef.current);
+      qteFailTimerRef.current = null;
+    }
+
+    setQtePhase('failed');
+    setDisplayedAmmo((prev) => Math.max(0, prev - 1));
+    setGunAnim('lower');
+    setScreenShake(true);
+    setBlastOverlay('qte_fail_crimson');
+    audioEngine.playMuffledImpact();
+    audioEngine.playStaticGlitch();
+
+    scheduleTimer(() => setScreenShake(false), 500);
+    scheduleTimer(() => {
+      onShotResult('mimic_qte_fail');
+    }, 760);
+  }, [onShotResult, scheduleTimer]);
+
+  // QTE Triggered at exact 0.94s (right as slide rack ends)
+  const triggerMimicQteAmbush = useCallback(() => {
+    if (qteTriggeredRef.current || hasTriggeredRef.current) return;
+    qteTriggeredRef.current = true;
+
+    const audio = audioRef.current;
+    if (audio) {
+      try {
+        audio.ontimeupdate = null;
+        audio.pause();
+      } catch {
+        // Safe pause
+      }
+    }
+
+    audioEngine.playStaticGlitch();
+    setQtePos(generateQtePosition());
+    setQtePhase('active');
+    setQteFlashGlitch(true);
+    setScreenShake(true);
+    setLiveBpm(195);
+
+    scheduleTimer(() => setQteFlashGlitch(false), 180);
+    scheduleTimer(() => setScreenShake(false), 260);
+
+    // Exact 0.95s (950ms) reaction window
+    qteFailTimerRef.current = window.setTimeout(() => {
+      if (!mountedRef.current) return;
+      resolveQteFail();
+    }, 950);
+  }, [resolveQteFail, scheduleTimer]);
+
+  // Player tapped [ATEŞ!] inside 0.95s QTE window -> instant 1.94s gunshot blast!
+  const handleQteFire = useCallback(() => {
+    if (qtePhase !== 'active' || qteResolvedRef.current) return;
+    qteResolvedRef.current = true;
+    hasTriggeredRef.current = true;
+
+    if (qteFailTimerRef.current !== null) {
+      window.clearTimeout(qteFailTimerRef.current);
+      qteFailTimerRef.current = null;
+    }
+
+    audioEngine.unlock();
+    const audio = audioRef.current;
+    if (audio && !usedFallbackAudioRef.current && !audioEngine.isMuted()) {
+      try {
+        audio.currentTime = 1.94;
+        const p = audio.play();
+        if (p && typeof p.catch === 'function') {
+          p.catch(() => {
+            audioEngine.playGunShotFallback();
+          });
+        }
+      } catch {
+        audioEngine.playGunShotFallback();
+      }
+    } else if (!audioEngine.isMuted()) {
+      audioEngine.playGunShotFallback();
+    }
+
+    setQtePhase('won');
+    setDisplayedAmmo((prev) => Math.max(0, prev - 1));
+    setGunAnim('recoil');
+    setMuzzleFlash(true);
+    setScreenShake(true);
+    setBlastOverlay('white_flash');
+    onUnlockAchievement?.('tetik_parmagi');
+
+    scheduleTimer(() => setMuzzleFlash(false), 95);
+    scheduleTimer(() => setBlastOverlay('none'), 160);
+    scheduleTimer(() => setScreenShake(false), 450);
+    scheduleTimer(() => {
+      onShotResult('mimic_qte_win');
+    }, 680);
+  }, [onShotResult, onUnlockAchievement, qtePhase, scheduleTimer]);
+
   const triggerBlast = useCallback(() => {
     // Strictly single-shot lock so timeupdate and fallback timer NEVER double-fire
     if (hasTriggeredRef.current) return;
@@ -230,7 +359,12 @@ export const ConfrontationOverlay: React.FC<ConfrontationOverlayProps> = ({
     setIsFiring(true);
     setStage('firing');
     hasTriggeredRef.current = false;
+    qteTriggeredRef.current = false;
+    qteResolvedRef.current = false;
     usedFallbackAudioRef.current = false;
+
+    // 15% chance for rare Afşin QTE ambush (STRICTLY mimic only — NEVER on real friends!)
+    const willRunQte = isMimic && (forceQte || shouldTriggerMimicQte(true));
 
     const audio = audioRef.current;
     const startFallback = () => {
@@ -243,7 +377,12 @@ export const ConfrontationOverlay: React.FC<ConfrontationOverlayProps> = ({
       try {
         audio.currentTime = 0;
         const onTimeUpdate = () => {
-          if (audio.currentTime >= 1.94) {
+          if (willRunQte) {
+            if (audio.currentTime >= 0.94) {
+              audio.ontimeupdate = null;
+              triggerMimicQteAmbush();
+            }
+          } else if (audio.currentTime >= 1.94) {
             audio.ontimeupdate = null;
             triggerBlast();
           }
@@ -270,6 +409,14 @@ export const ConfrontationOverlay: React.FC<ConfrontationOverlayProps> = ({
       setLiveBpm(185);
     }, 25);
 
+    if (willRunQte) {
+      // Exact 940ms fallback guarantee if audio timeupdate hasn't reached 0.94s yet
+      scheduleTimer(() => {
+        triggerMimicQteAmbush();
+      }, 940);
+      return;
+    }
+
     // Phase A.2 (930ms -> 1940ms): Deathly silence vignette + slow tense zoom (1.00 -> 1.09)
     scheduleTimer(() => {
       setSilenceZoom(true);
@@ -291,21 +438,30 @@ export const ConfrontationOverlay: React.FC<ConfrontationOverlayProps> = ({
         : emotion === 'glitch'
           ? 'char-glitch'
           : 'char-tremble';
+    let charOffset = 0;
+    const words = text.split(' ');
     return (
       <span>
-        {Array.from(text).map((ch, idx) =>
-          ch === ' ' ? (
-            <span key={idx}> </span>
-          ) : (
-            <span
-              key={idx}
-              className={cls}
-              style={{ animationDelay: `${(idx % 6) * 28}ms` }}
-            >
-              {ch}
-            </span>
-          )
-        )}
+        {words.map((word, wIdx) => {
+          const wordStart = charOffset;
+          charOffset += word.length + 1;
+          return (
+            <React.Fragment key={wIdx}>
+              <span className="inline-block whitespace-nowrap">
+                {Array.from(word).map((ch, cIdx) => (
+                  <span
+                    key={cIdx}
+                    className={cls}
+                    style={{ animationDelay: `${((wordStart + cIdx) % 6) * 28}ms` }}
+                  >
+                    {ch}
+                  </span>
+                ))}
+              </span>
+              {wIdx < words.length - 1 ? ' ' : null}
+            </React.Fragment>
+          );
+        })}
       </span>
     );
   };
@@ -350,9 +506,13 @@ export const ConfrontationOverlay: React.FC<ConfrontationOverlayProps> = ({
         }}
       />
 
-      {/* Top Compact Status Strip: Target + Live BPM + Remaining Rounds */}
+      {/* Top Compact Status Strip: Target + Live BPM + Remaining Rounds (safe-area top-4 clearance) */}
       {blastOverlay === 'none' && (
-        <div className="absolute top-2.5 inset-x-3 z-40 flex items-center justify-between gap-2 pointer-events-none">
+        <div
+          data-testid="confrontation-top-bar"
+          style={{ top: 'max(1rem, env(safe-area-inset-top))' }}
+          className="absolute inset-x-4 pt-1 z-40 flex items-center justify-between gap-2 pointer-events-none"
+        >
           <div className="flex items-center gap-2 px-2.5 py-1 bg-zinc-950/88 border border-zinc-700/80 font-mono-tech text-[10px] sm:text-xs">
             <span className="text-red-400 font-bold tracking-wider">YÜZLEŞME</span>
             <span className="text-zinc-600">·</span>
@@ -391,19 +551,25 @@ export const ConfrontationOverlay: React.FC<ConfrontationOverlayProps> = ({
         </div>
       )}
 
-      {/* Full-Body Transparent Character Layer (z-20): exact left: 42%, bottom: 0, height: 92% */}
+      {/* Full-Body Transparent Character Layer (z-20) — swaps to lunging Afşin during rare QTE */}
       {!hideCharacter && (
         <div
           data-testid="confrontation-character-wrap"
-          className="animate-confront-slide-in"
+          className={
+            qtePhase === 'active'
+              ? 'animate-afsin-qte-lunge'
+              : qtePhase === 'won'
+                ? 'animate-afsin-knockback'
+                : 'animate-confront-slide-in'
+          }
           style={{
             position: 'absolute',
             bottom: 0,
-            left: '42%',
+            left: qtePhase === 'active' || qtePhase === 'won' ? '50%' : '42%',
             transform: 'translateX(-50%)',
             height: '92%',
             maxHeight: '92vh',
-            zIndex: 20,
+            zIndex: qtePhase === 'active' ? 35 : 20,
             pointerEvents: 'none',
             display: 'flex',
             alignItems: 'flex-end',
@@ -411,10 +577,18 @@ export const ConfrontationOverlay: React.FC<ConfrontationOverlayProps> = ({
           }}
         >
           <img
-            src={spriteSrc}
-            alt={`${member.name} (${expression})`}
+            src={
+              qtePhase === 'active' || qtePhase === 'won' || qtePhase === 'failed'
+                ? '/afsin_saldiri.png'
+                : spriteSrc
+            }
+            alt={
+              qtePhase === 'active' || qtePhase === 'won'
+                ? 'Afşin Saldırısı!'
+                : `${member.name} (${expression})`
+            }
             data-testid="confrontation-sprite"
-            data-expression={expression}
+            data-expression={qtePhase === 'active' ? 'afsin_qte' : expression}
             style={{
               height: '100%',
               maxHeight: '92vh',
@@ -422,12 +596,16 @@ export const ConfrontationOverlay: React.FC<ConfrontationOverlayProps> = ({
               objectFit: 'contain',
               objectPosition: 'bottom center',
               pointerEvents: 'none',
-              transform: silenceZoom ? 'scale(1.09)' : 'scale(1)',
+              transform:
+                qtePhase === 'idle' && silenceZoom ? 'scale(1.09)' : 'scale(1)',
               transformOrigin: 'center 35%',
               transition: 'transform 1000ms ease-in',
-              filter: eyeRedStatic
-                ? 'drop-shadow(0 0 18px rgba(239,68,68,0.95)) contrast(1.4) saturate(1.8)'
-                : 'drop-shadow(0 10px 28px rgba(0,0,0,0.85))',
+              filter:
+                qtePhase === 'active'
+                  ? 'drop-shadow(0 0 28px rgba(239,68,68,0.95)) contrast(1.25)'
+                  : eyeRedStatic
+                    ? 'drop-shadow(0 0 18px rgba(239,68,68,0.95)) contrast(1.4) saturate(1.8)'
+                    : 'drop-shadow(0 10px 28px rgba(0,0,0,0.85))',
             }}
           />
 
@@ -438,6 +616,63 @@ export const ConfrontationOverlay: React.FC<ConfrontationOverlayProps> = ({
               className="absolute inset-x-0 top-[18%] h-14 bg-red-600/45 border-y-2 border-red-400 mix-blend-screen animate-screen-shake pointer-events-none"
             />
           )}
+        </div>
+      )}
+
+      {/* Rare 15% QTE Red/White Ambush Glitch Burst */}
+      {qteFlashGlitch && (
+        <div
+          data-testid="confrontation-qte-glitch"
+          className="fixed inset-0 z-[65] pointer-events-none bg-gradient-to-b from-red-600/80 via-white/75 to-red-900/85 mix-blend-screen"
+        />
+      )}
+
+      {/* Rare 15% QTE [ATEŞ!] 0.95s Button with Shrinking Crimson Countdown Ring */}
+      {qtePhase === 'active' && (
+        <div
+          data-testid="confrontation-qte-container"
+          style={{
+            left: `${qtePos.xPct}%`,
+            top: `${qtePos.yPct}%`,
+            transform: 'translate(-50%, -50%)',
+          }}
+          className="fixed z-[85] pointer-events-auto"
+        >
+          <button
+            type="button"
+            data-testid="confrontation-qte-fire-btn"
+            onClick={handleQteFire}
+            className="relative w-24 h-24 sm:w-28 sm:h-28 rounded-full flex items-center justify-center bg-red-600 hover:bg-red-500 active:scale-95 border-2 border-white text-white font-display text-xl sm:text-2xl font-black tracking-wider shadow-[0_0_38px_rgba(239,68,68,0.95)] cursor-pointer focus-visible:outline-none"
+          >
+            <svg
+              viewBox="0 0 92 92"
+              className="absolute -inset-2 w-[calc(100%+16px)] h-[calc(100%+16px)] -rotate-90 pointer-events-none"
+            >
+              <circle
+                cx="46"
+                cy="46"
+                r="40"
+                fill="none"
+                stroke="rgba(255,255,255,0.22)"
+                strokeWidth="5"
+              />
+              <circle
+                cx="46"
+                cy="46"
+                r="40"
+                fill="none"
+                stroke="#ef4444"
+                strokeWidth="5.5"
+                strokeDasharray="251.2"
+                strokeDashoffset="0"
+                strokeLinecap="round"
+                className="animate-qte-ring"
+              />
+            </svg>
+            <span className="relative z-10 drop-shadow-[0_2px_6px_rgba(0,0,0,0.85)]">
+              [ATEŞ!]
+            </span>
+          </button>
         </div>
       )}
 
@@ -630,6 +865,21 @@ export const ConfrontationOverlay: React.FC<ConfrontationOverlayProps> = ({
         >
           <p className="font-mono-tech text-xs sm:text-sm text-red-500 tracking-[0.28em] animate-pulse">
             {member.name.toUpperCase()} · 0 BPM · [SİNYAL KESİLDİ]
+          </p>
+        </div>
+      )}
+
+      {/* QTE Failed: Afşin knocks gun away & vanishes in crimson darkness */}
+      {blastOverlay === 'qte_fail_crimson' && (
+        <div
+          data-testid="confrontation-qte-fail"
+          className="fixed inset-0 z-[75] bg-red-950/90 flex flex-col items-center justify-center pointer-events-none"
+        >
+          <p className="font-display text-2xl sm:text-3xl font-extrabold text-red-200 tracking-[0.2em]">
+            SİLAH SAVRULDU!
+          </p>
+          <p className="mt-1 font-mono-tech text-xs text-red-300/90">
+            1 MERMİ BOŞA GİTTİ — AFŞİN KARANLIĞA KAÇTI
           </p>
         </div>
       )}

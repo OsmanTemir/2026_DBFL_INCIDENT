@@ -1,7 +1,13 @@
-import React, { useEffect } from 'react';
-import { Home, RotateCcw, Star } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Home, Radio, RotateCcw, Star } from 'lucide-react';
 import { ENDINGS } from '../data/storyData';
-import type { EndingId, MetaState, SaveState, SquadMemberId } from '../types/game';
+import type {
+  BossFinaleChoice,
+  EndingId,
+  MetaState,
+  SaveState,
+  SquadMemberId,
+} from '../types/game';
 import { formatGameClock } from '../game/engine';
 import { AssetVisual } from './AssetVisual';
 import { audioEngine } from '../utils/audioEngine';
@@ -10,6 +16,7 @@ interface EndingScreenProps {
   endingId: EndingId;
   finalState: SaveState;
   meta: MetaState;
+  bossChoice?: BossFinaleChoice | null;
   onPlayAgain: () => void;
   onMainMenu: () => void;
 }
@@ -18,6 +25,7 @@ export const EndingScreen: React.FC<EndingScreenProps> = ({
   endingId,
   finalState,
   meta,
+  bossChoice = null,
   onPlayAgain,
   onMainMenu,
 }) => {
@@ -25,8 +33,13 @@ export const EndingScreen: React.FC<EndingScreenProps> = ({
   const aliveCount = (['osman', 'kerem', 'ebubekir', 'sefa'] as SquadMemberId[]).filter(
     (id) => finalState.squad[id].alive
   ).length;
+  const [fleePulseVisible, setFleePulseVisible] = useState(false);
 
   useEffect(() => {
+    if (bossChoice === 'shoot_kill' || bossChoice === 'forgive_bitter') {
+      // Cold / heavy silence — no celebratory bell
+      return;
+    }
     if (endingId === 'pacifist' || endingId === 'sole_survivor') {
       audioEngine.playMorningBell();
     } else if (endingId === 'betrayal') {
@@ -36,7 +49,75 @@ export const EndingScreen: React.FC<EndingScreenProps> = ({
     } else if (endingId === 'timeline_reset') {
       audioEngine.playFlashBurst();
     }
-  }, [endingId]);
+  }, [endingId, bossChoice]);
+
+  // KAÇ (Açık / Belirsiz Son): 2 saniye sonra ekranda tek bir kez kırmızı nabız/telsiz sinyali yanıp söner
+  useEffect(() => {
+    if (bossChoice !== 'flee') return;
+    const showTimer = window.setTimeout(() => {
+      setFleePulseVisible(true);
+      audioEngine.playBreathStatic();
+    }, 2000);
+    const hideTimer = window.setTimeout(() => {
+      setFleePulseVisible(false);
+    }, 4300);
+    return () => {
+      window.clearTimeout(showTimer);
+      window.clearTimeout(hideTimer);
+    };
+  }, [bossChoice]);
+
+  const effectiveTitle =
+    bossChoice === 'forgive_pacifist'
+      ? 'Gerçek Merhamet'
+      : bossChoice === 'forgive_bitter'
+        ? 'Buruk Bağışlama'
+        : bossChoice === 'shoot_kill'
+          ? 'Soğuk Sessizlik'
+          : bossChoice === 'flee'
+            ? 'Şafakta Kaçış'
+            : def.title;
+
+  const effectiveSubtitle =
+    bossChoice === 'forgive_pacifist'
+      ? '06:00 — Gerçek Duygusal Son (Pacifist)'
+      : bossChoice === 'forgive_bitter'
+        ? '06:00 — Karanlık Bağışlama'
+        : bossChoice === 'shoot_kill'
+          ? 'AFŞİN · 0 BPM · [SİNYAL PARÇALANDI]'
+          : bossChoice === 'flee'
+            ? '06:00 — Açık / Belirsiz Son'
+            : def.subtitle;
+
+  const effectiveEpilogue =
+    bossChoice === 'forgive_pacifist'
+      ? [
+          'Kırmızı parazit halı sahanın üzerinden yavaşça çekildi; telsizdeki uğultu yerini sabah rüzgarına bıraktı.',
+          '"Herkes kaçtı, herkes vurmak istedi... Beni gerçekten durup dinleyen tek kişi sendin Osman."',
+          '80.4 MHz frekansı son kez titreyip huzurla söndü. Gece boyunca tek bir arkadaşına bile tetik çekmedin.',
+          'Saat tam 06:00. Devlet Bahçeli Fen Lisesi kapısı gün ışığına açıldı.',
+        ]
+      : bossChoice === 'forgive_bitter'
+        ? [
+            'Afşin karanlığın içinde acı bir kahkahayla geri çekildi.',
+            '"Kendi arkadaşını gözünü kırpmadan vurdun Osman... Şimdi bana mı merhamet ediyorsun?"',
+            'Projektörler söndü; sahada yalnızca soğuk bir rüzgar ve susturduğun telsizin ağırlığı kaldı.',
+            'Sabah 06:00 geldi ama bu gecenin izi asla silinmeyecek.',
+          ]
+        : bossChoice === 'shoot_kill'
+          ? [
+              'Tek bir kurşun halı sahanın sessizliğini yırttı. Beyaz parıltı dağıldığında karşıda kimse kalmamıştı.',
+              'AFŞİN · 0 BPM · [SİNYAL PARÇALANDI].',
+              'Zafer çığlığı yoktu; yalnızca sıcak namlu, yere düşen boş kovan ve ağır bir sessizlik.',
+              'Sabah 06:00. Tehdit bitti ama ellerindeki soğukluk hiç geçmedi.',
+            ]
+          : bossChoice === 'flee'
+            ? [
+                'Arkanı dönüp sağ kalanlarla birlikte tel örgülerden dışarı koştun; şafak kampüsün üzerine söktü.',
+                'Saat 06:00. Devlet Bahçeli Fen Lisesi kapısından çıkıp kurtuldunuz.',
+                'Kimse geriye bakmadı... ama telsizin frekans ibresi hâlâ 80.4 MHz üzerinde ince ince titriyor.',
+              ]
+            : def.epilogueLines;
 
   const accentStyles: Record<typeof def.accent, string> = {
     gold: 'border-amber-400/80 text-amber-300',
@@ -49,10 +130,26 @@ export const EndingScreen: React.FC<EndingScreenProps> = ({
   return (
     <main
       className={`relative w-[100vw] h-[100dvh] overflow-y-auto py-3 px-6 flex flex-col items-center ${
-        endingId === 'sole_survivor' ? 'bg-zinc-950 grayscale' : 'bg-black'
+        endingId === 'sole_survivor' || bossChoice === 'shoot_kill'
+          ? 'bg-zinc-950 grayscale'
+          : 'bg-black'
       }`}
     >
       <div className="fixed inset-0 vhs-scanlines pointer-events-none opacity-65" />
+
+      {/* KAÇ sonu: 2 sn sonra tek bir kez yanıp sönen kırmızı Afşin nabız/telsiz sinyali */}
+      {fleePulseVisible && (
+        <div
+          data-testid="ending-flee-crimson-pulse"
+          style={{ top: 'max(1rem, env(safe-area-inset-top))' }}
+          className="fixed right-4 z-30 pointer-events-none animate-single-crimson-pulse px-3 py-1.5 bg-red-950/95 border border-red-500 shadow-[0_0_28px_rgba(239,68,68,0.85)] flex items-center gap-2 font-mono-tech text-[10px] sm:text-xs text-red-200"
+        >
+          <Radio className="w-3.5 h-3.5 text-red-400 animate-pulse" />
+          <span className="tracking-wider font-bold">
+            80.4 MHz · KIRMIZI SİNYAL HÂLÂ AKTİF
+          </span>
+        </div>
+      )}
 
       {endingId === 'betrayal' && (
         <div className="fixed right-8 bottom-0 h-[70dvh] opacity-30 pointer-events-none">
@@ -80,15 +177,18 @@ export const EndingScreen: React.FC<EndingScreenProps> = ({
             >
               {def.number} · {def.badgeText}
             </p>
-            <h1 className="font-display text-2xl sm:text-4xl font-bold text-zinc-100 leading-tight">
-              {def.title}
+            <h1
+              data-testid="ending-title"
+              className="font-display text-2xl sm:text-4xl font-bold text-zinc-100 leading-tight"
+            >
+              {effectiveTitle}
             </h1>
             <p className="font-mono-tech text-[10px] sm:text-xs text-zinc-400 mt-0.5">
-              {def.subtitle}
+              {effectiveSubtitle}
             </p>
           </div>
 
-          {endingId === 'pacifist' && (
+          {(endingId === 'pacifist' || bossChoice === 'forgive_pacifist') && (
             <div className="w-10 h-10 border border-amber-400/70 bg-amber-400/15 flex items-center justify-center shrink-0">
               <Star className="w-6 h-6 text-amber-400 fill-amber-400" />
             </div>
@@ -116,15 +216,18 @@ export const EndingScreen: React.FC<EndingScreenProps> = ({
         )}
 
         <div className="space-y-1 my-2.5 border-y border-zinc-800/90 py-2.5 text-xs sm:text-sm text-zinc-200 leading-snug">
-          {def.epilogueLines.map((line, i) => (
+          {effectiveEpilogue.map((line, i) => (
             <p
               key={i}
               className={
-                endingId === 'betrayal' && i === 1
+                (endingId === 'betrayal' && i === 1) ||
+                (bossChoice === 'shoot_kill' && i === 1)
                   ? 'text-red-300 font-mono-tech font-semibold'
                   : endingId === 'signal_lost' && i === 3
                     ? 'text-red-400 font-display text-base font-bold tracking-wider'
-                    : ''
+                    : bossChoice === 'forgive_pacifist' && i === 1
+                      ? 'text-amber-200 italic'
+                      : ''
               }
             >
               {line}

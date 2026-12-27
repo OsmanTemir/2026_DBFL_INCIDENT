@@ -9,6 +9,7 @@ interface DialogueBoxProps {
   onNext: () => void;
   onSelectChoice?: (choiceId: string) => void;
   showContinueHint?: boolean;
+  avoidSidebar?: boolean;
 }
 
 function getCharEmotionClass(emotion: EmotionMode): string {
@@ -30,6 +31,7 @@ export const DialogueBox: React.FC<DialogueBoxProps> = ({
   onNext,
   onSelectChoice,
   showContinueHint = true,
+  avoidSidebar = false,
 }) => {
   const [visibleChars, setVisibleChars] = useState(0);
   const fullChars = Array.from(line.text);
@@ -105,12 +107,17 @@ export const DialogueBox: React.FC<DialogueBoxProps> = ({
 
   return (
     <div
-      className="fixed bottom-3 left-1/2 -translate-x-1/2 z-40 w-[min(92vw,760px)] pointer-events-auto"
+      data-testid="dialogue-box"
+      className={
+        avoidSidebar
+          ? 'fixed bottom-2.5 left-[184px] sm:left-[204px] right-3 z-40 flex justify-center pointer-events-none'
+          : 'fixed bottom-3 left-1/2 -translate-x-1/2 z-40 w-[min(92vw,760px)] pointer-events-auto'
+      }
       role="dialog"
       aria-label="Diyalog penceresi"
     >
       <div
-        className={`bg-zinc-950/92 border ${borderAccent} shadow-[0_12px_40px_rgba(0,0,0,0.85)] px-3.5 py-2.5 sm:px-4 sm:py-3`}
+        className={`${avoidSidebar ? 'w-full max-w-[740px] pointer-events-auto ' : ''}bg-zinc-950/92 border ${borderAccent} shadow-[0_12px_40px_rgba(0,0,0,0.85)] px-3.5 py-2.5 sm:px-4 sm:py-3`}
       >
         <div className="flex items-start gap-3">
           {/* Speaker portrait */}

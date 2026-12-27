@@ -12,6 +12,7 @@ import {
   formatGameClock,
   generateDynamicMatchCodes,
   generateFunValue,
+  generateQtePosition,
   getBossDefenseDuration,
   getConfrontationSpritePath,
   getEcgDistanceBlurPx,
@@ -26,11 +27,18 @@ import {
   resolvePingOutcome,
   resolveSuspiciousDoorScout,
   selectThreeHiddenPasswords,
+  shouldTriggerMimicQte,
   tickLiveBpm,
   willHelpInBoss,
 } from './engine';
 import { buildIntroLines, MAP_PINS, PASSWORD_POOL, SCENES } from '../data/storyData';
-import { buildInterrogationResult, getFunValueSecretLine } from '../data/confrontationData';
+import {
+  buildFriendlyFireReaction,
+  buildInterrogationResult,
+  FRIENDLY_FIRE_REMOTE_RADIO_LINES,
+  FRIENDLY_FIRE_SAME_ROOM_LINES,
+  getFunValueSecretLine,
+} from '../data/confrontationData';
 import {
   clearSave,
   hasSave,
@@ -41,6 +49,13 @@ import {
   writeSave,
   type KeyValueStorage,
 } from '../utils/storage';
+import {
+  ACHIEVEMENTS_STORAGE_KEY,
+  exportAchievementsSyncPayload,
+  hasAchievement,
+  loadUnlockedAchievements,
+  unlockAchievement,
+} from '../utils/achievements';
 import type { BlackBoxId, DialogueLine, SceneId } from '../types/game';
 
 function makeMockStorage(): KeyValueStorage {
@@ -499,5 +514,78 @@ test('funValue stays in 1..100, triggers rare secrets, and legacy saves hydrate 
   assert.equal(hydrated?.funValue, 42);
   assert.equal(hydrated?.paranoiaMode, false);
 });
+
+test('friendly-fire reactions prioritize same-room survivors without TELSİZ and use TELSİZ · PANİK remotely', () => {
+  assert.ok(FRIENDLY_FIRE_SAME_ROOM_LINES.length >= 5);
+  assert.ok(FRIENDLY_FIRE_REMOTE_RADIO_LINES.length >= 5);
+
+  const codes = generateDynamicMatchCodes(() => 0.4);
+  const base = createInitialSaveState(codes, [1, 5, 9], 5);
+
+  // Victim = sefa; ebubekir is in same room, kerem is remote -> must pick ebubekir, NO "TELSİZ"
+  const afterShoot = {
+    ...base,
+    squad: {
+      ...base.squad,
+      sefa: { ...base.squad.sefa, alive: false, bpm: 0 },
+    },
+  };
+  const inRoom = buildFriendlyFireReaction(afterShoot, 'sefa', ['ebubekir'], () => 0.2);
+  assert.ok(inRoom !== null);
+  assert.equal(inRoom?.speakerId, 'ebubekir');
+  assert.equal(inRoom?.inSameRoom, true);
+  assert.equal(inRoom?.line.isRadioTransmission, false);
+  assert.ok(!inRoom!.line.speakerName.includes('TELSİZ'));
+
+  // No one in same room -> picks surviving remote friend with "TELSİZ · PANİK"
+  const remote = buildFriendlyFireReaction(afterShoot, 'sefa', [], () => 0.7);
+  assert.ok(remote !== null);
+  assert.notEqual(remote?.speakerId, 'sefa');
+  assert.equal(remote?.inSameRoom, false);
+  assert.equal(remote?.line.isRadioTransmission, true);
+  assert.ok(remote!.line.speakerName.includes('TELSİZ · PANİK'));
+});
+
+test('rare Afşin QTE only triggers for mimic at 15% probability and stays within safe screen bounds', () => {
+  assert.equal(shouldTriggerMimicQte(false, () => 0.01), false);
+  assert.equal(shouldTriggerMimicQte(false, () => 0.0), false);
+  assert.equal(shouldTriggerMimicQte(true, () => 0.14), true);
+  assert.equal(shouldTriggerMimicQte(true, () => 0.15), false);
+  assert.equal(shouldTriggerMimicQte(true, () => 0.9), false);
+
+  for (let i = 0; i < 20; i++) {
+    const pos = generateQtePosition(() => i / 20);
+    assert.ok(pos.xPct >= 20 && pos.xPct <= 80);
+    assert.ok(pos.yPct >= 22 && pos.yPct <= 75);
+  }
+});
+
+test('achievements persist to dbfl_achievements JSON array and never duplicate unlock notifications', () => {
+  const storage = makeMockStorage();
+  assert.deepEqual(loadUnlockedAchievements(storage), []);
+  assert.equal(hasAchievement('tetik_parmagi', storage), false);
+
+  const first = unlockAchievement('tetik_parmagi', storage, '2026-12-27T01:00:00.000Z');
+  assert.equal(first.unlocked, true);
+  assert.equal(first.record.id, 'tetik_parmagi');
+  assert.equal(first.record.title, 'TETİK PARMAĞI');
+  assert.equal(first.record.unlockedAt, '2026-12-27T01:00:00.000Z');
+
+  // Re-unlocking same achievement does not trigger duplicate toast or duplicate entry
+  const duplicate = unlockAchievement('tetik_parmagi', storage, '2026-12-27T02:00:00.000Z');
+  assert.equal(duplicate.unlocked, false);
+  assert.equal(duplicate.all.length, 1);
+
+  unlockAchievement('gercek_merhamet', storage);
+  unlockAchievement('sogukkanli', storage);
+  unlockAchievement('sifir_bpm', storage);
+
+  const raw = storage.getItem(ACHIEVEMENTS_STORAGE_KEY);
+  assert.ok(raw !== null);
+  const parsed = JSON.parse(raw!);
+  assert.equal(parsed.length, 4);
+  assert.equal(exportAchievementsSyncPayload(storage).achievements.length, 4);
+});
+
 
 
